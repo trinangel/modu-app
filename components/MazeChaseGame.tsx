@@ -360,12 +360,16 @@ export default function MazeChaseGame({
       ref={rootRef}
       className={
         isFullscreen
-          ? "fixed inset-0 z-50 w-screen h-screen overflow-y-auto bg-gradient-to-b from-amber-50 via-orange-50/70 to-sky-50 p-3 sm:p-6 flex flex-col justify-between gap-3"
-          : "max-w-5xl mx-auto space-y-3 animate-bounce-in"
+          ? "fixed inset-0 z-50 w-screen h-screen overflow-hidden bg-gradient-to-b from-amber-50 via-orange-50/70 to-sky-50 p-2 sm:p-4 flex items-center justify-center"
+          : "w-full space-y-4 animate-bounce-in"
       }
     >
       {/* Unified Game Cabinet: Attached Target Word Header + Maze + Side D-Pad */}
-      <div className="bg-white border-3 border-amber-200 rounded-3xl shadow-sm overflow-hidden w-full max-w-5xl mx-auto">
+      <div
+        className={`bg-white border-3 border-amber-200 rounded-3xl shadow-sm overflow-hidden w-full shrink-0 ${
+          isFullscreen ? "max-w-[1440px] max-h-full mx-auto flex flex-col justify-between" : ""
+        }`}
+      >
         {/* Compact Attached Top HUD: Target Meaning + Audio + Round + Hearts in One Row */}
         <div className="bg-gradient-to-r from-emerald-50 via-white to-sky-50 border-b-2 border-emerald-200 px-4 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-3">
           {/* Left: Target Korean Word + Listen Button */}
@@ -459,12 +463,23 @@ export default function MazeChaseGame({
         </div>
 
         {/* Main Play Area: Maze + Side D-Pad on Desktop */}
-        <div className="p-3 sm:p-4 flex flex-col lg:flex-row items-center justify-center gap-4 bg-amber-50/25">
+        <div
+          className={`p-3 sm:p-4 flex flex-col lg:flex-row items-center justify-center gap-4 bg-amber-50/25 ${
+            isFullscreen ? "flex-1 min-h-0" : ""
+          }`}
+        >
           {/* Maze */}
           <div
-            className={`relative w-full ${
-              isFullscreen ? "max-w-[780px]" : "max-w-[600px]"
+            className={`relative w-full lg:w-auto lg:flex-1 min-w-0 ${
+              isFullscreen ? "" : "max-w-[700px]"
             }`}
+            style={
+              isFullscreen
+                ? {
+                    maxWidth: `min(960px, calc((100dvh - 118px) * ${COLS} / ${ROWS}))`,
+                  }
+                : undefined
+            }
           >
             <div
               className="grid gap-1 w-full p-2.5 sm:p-3 rounded-2xl bg-white border-2 border-amber-200 shadow-xs"
@@ -717,9 +732,10 @@ export default function MazeChaseGame({
       </div>
 
       {/* ───────────────────────────────────────────────────────────── */}
-      {/* Bottom Game Intensity & Custom Settings Bar (Zero Wrapping)   */}
+      {/* Bottom Game Intensity & Custom Settings Bar (Hidden in Fullscreen) */}
       {/* ───────────────────────────────────────────────────────────── */}
-      <div className="bg-white rounded-3xl border-2 border-amber-200/90 p-4 sm:p-5 shadow-2xs space-y-3.5 w-full max-w-5xl mx-auto">
+      {!isFullscreen && (
+      <div className="bg-white rounded-3xl border-2 border-amber-200/90 p-4 sm:p-5 shadow-2xs space-y-3.5 w-full shrink-0">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2 text-sm sm:text-base text-slate-800">
             <Settings2 size={18} className="text-amber-600" />
@@ -911,6 +927,7 @@ export default function MazeChaseGame({
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 }

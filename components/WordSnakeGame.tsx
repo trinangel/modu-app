@@ -76,8 +76,8 @@ interface GameState {
   popup: { r: number; c: number; text: string; key: number } | null;
 }
 
-const COLS = 14;
-const ROWS = 10;
+const COLS = 22;
+const ROWS = 14;
 
 const SPEED_BASE_MS: Record<SpeedPreset, number> = {
   slow: 280,
@@ -175,12 +175,44 @@ const KEY_DIRS: Record<string, Pos> = {
 const same = (a: Pos, b: Pos) => a.r === b.r && a.c === b.c;
 const isOpposite = (a: Pos, b: Pos) => a.r === -b.r && a.c === -b.c;
 
+function buildSnakeOfLength(length: number): Pos[] {
+  const targetLen = Math.max(2, length);
+  const headR = Math.floor(ROWS / 2); // row 7 on a 14-row grid
+  const maxC = 9; // leaves cols 10..21 open ahead when moving RIGHT
+  const minC = 2;
+  const segs: Pos[] = [];
+
+  for (let rowOffset = 0; rowOffset <= headR - 1 && segs.length < targetLen; rowOffset++) {
+    const r = headR - rowOffset;
+    const goLeft = rowOffset % 2 === 0;
+    if (goLeft) {
+      for (let c = maxC; c >= minC && segs.length < targetLen; c--) {
+        segs.push({ r, c });
+      }
+    } else {
+      for (let c = minC; c <= maxC && segs.length < targetLen; c++) {
+        segs.push({ r, c });
+      }
+    }
+  }
+  // Extra fallback down below headR if a snake ever exceeds 56 segments
+  for (let r = headR + 1; r < ROWS - 1 && segs.length < targetLen; r++) {
+    const rowOffset = r - headR;
+    if (rowOffset % 2 === 1) {
+      for (let c = minC; c <= maxC && segs.length < targetLen; c++) {
+        segs.push({ r, c });
+      }
+    } else {
+      for (let c = maxC; c >= minC && segs.length < targetLen; c--) {
+        segs.push({ r, c });
+      }
+    }
+  }
+  return segs;
+}
+
 function startSnake(): Pos[] {
-  return [
-    { r: 5, c: 4 },
-    { r: 5, c: 3 },
-    { r: 5, c: 2 },
-  ];
+  return buildSnakeOfLength(3);
 }
 
 function shuffle<T>(arr: T[]): T[] {
@@ -206,18 +238,18 @@ const CELL_CQW = 100 / COLS;
 
 function pillMetrics(text: string) {
   const len = Math.max(1, text.length);
-  // Shrink font slightly for very long words (keeps one line, never wraps)
-  const fontCqw = len <= 8 ? 2.9 : Math.max(2.1, (2.9 * 8) / len);
-  const padCqw = 4.8 + 0.6; // horizontal padding of pill + safety gap
+  // Proportioned for the wider 22x14 grid so pills fit neatly inside 1 row height (~4.5cqw)
+  const fontCqw = len <= 8 ? 2.05 : Math.max(1.5, (2.05 * 8) / len);
+  const padCqw = 3.2; // horizontal padding of pill + safety gap
   const widthCqw = len * fontCqw * 0.56 + padCqw;
-  const span = Math.min(6, Math.max(2, Math.ceil(widthCqw / CELL_CQW)));
+  const span = Math.min(7, Math.max(2, Math.ceil(widthCqw / CELL_CQW)));
   return { fontCqw, span };
 }
 
 const tileCoversCell = (t: Tile, p: Pos) =>
   t.r === p.r && p.c >= t.c && p.c < t.c + t.span;
 
-// Two pills may not touch: same/adjacent rows need a 1-cell horizontal gap
+// Two pills may not touch: same-row pills need a 1-cell horizontal gap
 function tilesOverlap(a: { r: number; c: number; span: number }, b: Tile) {
   if (Math.abs(a.r - b.r) > 0) return false;
   return a.c < b.c + b.span + 1 && b.c < a.c + a.span + 1;
@@ -229,15 +261,14 @@ function freeSpot(
   span: number
 ): { r: number; c: number } | null {
   const head = snake[0];
+  // Pass 1: spacious placement keeping adjacent rows & head clearance open
   for (let i = 0; i < 500; i++) {
     const r = Math.floor(Math.random() * ROWS);
-    // Clamp start column so the whole pill stays inside the arena walls (with a 1-cell margin)
     const minC = 0;
     const maxC = COLS - span;
     const c = minC + Math.floor(Math.random() * (maxC - minC + 1));
     const cand = { r, c, span };
     const cells = Array.from({ length: span }, (_, k) => ({ r, c: c + k }));
-    // Keep away from the snake body and its head
     if (cells.some((cell) => snake.some((s) => same(s, cell)))) continue;
     if (
       cells.some(
@@ -245,11 +276,27 @@ function freeSpot(
       )
     )
       continue;
-    // Keep pills on their own rows when possible to avoid visual crowding
     if (taken.some((t) => Math.abs(t.r - r) === 0 && tilesOverlap(cand, t)))
       continue;
     if (taken.some((t) => Math.abs(t.r - r) === 1 && tilesOverlap({ ...cand, r }, { ...t, r })))
       continue;
+    return { r, c };
+  }
+  // Pass 2 fallback if snake is very long: allow closer rows while still avoiding overlap
+  for (let i = 0; i < 400; i++) {
+    const r = Math.floor(Math.random() * ROWS);
+    const maxC = COLS - span;
+    const c = Math.floor(Math.random() * (maxC + 1));
+    const cand = { r, c, span };
+    const cells = Array.from({ length: span }, (_, k) => ({ r, c: c + k }));
+    if (cells.some((cell) => snake.some((s) => same(s, cell)))) continue;
+    if (
+      cells.some(
+        (cell) => Math.abs(cell.r - head.r) + Math.abs(cell.c - head.c) < 2
+      )
+    )
+      continue;
+    if (taken.some((t) => tilesOverlap(cand, t))) continue;
     return { r, c };
   }
   return null;
@@ -529,11 +576,14 @@ export default function WordSnakeGame({
     }
     s.status = "crashed";
     s.countdown = null;
-    s.message = "앗, 부딪혔어요! 다시 출발해요 😵";
+    s.message = "앗, 부딪혔어요! 길이 1/3만 줄어들고 계속 이어가요 💪";
     setTimeout(() => {
       const cur = gs.current;
       if (cur.status !== "crashed") return;
-      cur.snake = startSnake();
+      // Keep 2/3 of the student's current body length instead of resetting all progress
+      const trimCount = Math.max(1, Math.floor(cur.snake.length / 3));
+      const keptLen = Math.max(2, cur.snake.length - trimCount);
+      cur.snake = buildSnakeOfLength(keptLen);
       cur.dir = RIGHT;
       cur.grow = 0;
       cur.tiles = spawnTiles(
@@ -545,7 +595,7 @@ export default function WordSnakeGame({
       cur.status = "countdown";
       cur.countdown = 3;
       cur.queue = [];
-      cur.message = "목표 뜻을 확인하고 다시 출발해요! 🐛";
+      cur.message = `길이 ${keptLen}칸 남았어요! 계속 화이팅! 💪`;
       render();
     }, 950);
   }, [render, saveCurrentRunToScoreboard]);
@@ -592,20 +642,20 @@ export default function WordSnakeGame({
     const tile = s.tiles.find((t) => tileCoversCell(t, nh));
     if (tile) {
       if (tile.word.id === s.target.id) {
-        // Correct!
-        if (cfg.soundEnabled) {
-          speakText(tile.word.word || tile.word.english, { gender: voiceGender });
-        }
+        // Correct! Note: do NOT speak the eaten word here so it never overlaps the next Korean word's prompt
         s.streak += 1;
         s.best = Math.max(s.best, s.streak);
         const gained = 10 + Math.min(s.streak - 1, 5) * 2;
         s.score += gained;
         s.grow += 2;
         s.eaten += 1;
+        const nextLen = s.snake.length + s.grow;
         s.message =
-          s.streak >= 2
-            ? `${s.streak} in a row! 🔥 +${gained}점`
-            : `정답이에요! 🎉 +${gained}점`;
+          s.eaten % 5 === 0
+            ? `대단해요! 벌써 ${s.eaten}단어 (길이 ${nextLen}) 달성! 🌟 +${gained}점`
+            : s.streak >= 2
+            ? `${s.streak}연속 정답! 정말 잘해요! 🔥 +${gained}점`
+            : `정답이에요! 쑥쑥 자라요! 🎉 +${gained}점`;
         s.flash = { id: tile.word.id, kind: "good" };
         s.popup = {
           r: nh.r,
@@ -620,22 +670,19 @@ export default function WordSnakeGame({
           poolRef.current,
           cfg.tileCount
         );
-        // Pause between rounds with a Korean word popup + 3-2-1 countdown
+        // Pause between rounds with the new Korean word popup + 3-2-1 countdown,
+        // and play speech cleanly ONLY when the new Korean target is presented
         s.status = "countdown";
         s.countdown = 3;
         s.queue = [];
         const nextTargetWord = s.target.word || s.target.english;
         if (cfg.soundEnabled) {
-          setTimeout(() => {
-            if (settingsRef.current.soundEnabled) {
-              speakText(nextTargetWord, { gender: voiceGender, rate: 0.85 });
-            }
-          }, 550);
+          speakText(nextTargetWord, { gender: voiceGender, rate: 0.85 });
         }
       } else {
-        // Wrong word: teach gently, no heart lost
+        // Wrong word: encourage gently, zero life or body length lost
         s.streak = 0;
-        s.message = `"${tile.word.word || tile.word.english}" = ${
+        s.message = `괜찮아요! "${tile.word.word || tile.word.english}" = ${
           tile.word.meaning || tile.word.korean
         } 이에요. 다시 찾아봐요! 💡`;
         s.flash = { id: tile.word.id, kind: "bad" };
@@ -751,17 +798,21 @@ export default function WordSnakeGame({
       ref={rootRef}
       className={
         isFullscreen
-          ? "fixed inset-0 z-50 w-screen h-screen overflow-y-auto bg-gradient-to-b from-amber-50 via-orange-50/70 to-sky-50 p-3 sm:p-6 flex flex-col justify-between gap-3"
-          : "max-w-5xl mx-auto space-y-3 animate-bounce-in"
+          ? "fixed inset-0 z-50 w-screen h-screen overflow-hidden bg-gradient-to-b from-amber-50 via-orange-50/70 to-sky-50 p-2 sm:p-4 flex items-center justify-center"
+          : "w-full space-y-4 animate-bounce-in"
       }
     >
       {/* Unified Game Cabinet: Attached Target Word Header + Arena + Side D-Pad */}
       <div
-        className={`bg-white border-2 ${theme.frame} rounded-3xl shadow-[0_10px_30px_-12px_rgba(30,41,59,0.18)] overflow-hidden w-full max-w-5xl mx-auto`}
+        className={`bg-white border-2 ${theme.frame} rounded-3xl shadow-[0_10px_30px_-12px_rgba(30,41,59,0.18)] overflow-hidden w-full shrink-0 ${
+          isFullscreen ? "max-w-[1440px] max-h-full mx-auto flex flex-col justify-between" : ""
+        }`}
       >
         {/* Compact Attached Top HUD: Target Meaning + Audio + Stats in One Row */}
         <div
-          className={`bg-gradient-to-r ${theme.headerBg} border-b-2 px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3`}
+          className={`bg-gradient-to-r ${theme.headerBg} border-b-2 px-4 sm:px-5 ${
+            isFullscreen ? "py-2 sm:py-2.5" : "py-3"
+          } flex flex-wrap items-center justify-between gap-2.5`}
         >
           {/* Left: Target Korean Word + Listen Button */}
           <div className="flex items-center gap-2.5 flex-wrap">
@@ -854,6 +905,12 @@ export default function WordSnakeGame({
             >
               🔥 {g.streak}
             </span>
+            <span
+              className="px-2.5 py-1 rounded-xl text-xs sm:text-sm bg-emerald-50 text-emerald-800 border border-emerald-200 whitespace-nowrap"
+              title="현재 애벌레 몸 길이"
+            >
+              🐛 {g.snake.length + g.grow}
+            </span>
             <button
               type="button"
               onClick={() => {
@@ -898,15 +955,24 @@ export default function WordSnakeGame({
           </div>
         </div>
 
-        {/* Main Play Area: Arena + Side D-Pad on Desktop */}
+        {/* Main Play Area: Maximized Grid Arena + Compact Side D-Pad */}
         <div
-          className={`p-3 sm:p-4 flex flex-col lg:flex-row items-center justify-center gap-5 ${theme.playBg}`}
+          className={`p-2.5 sm:p-4 flex flex-col lg:flex-row items-center justify-center gap-3 sm:gap-5 ${theme.playBg} ${
+            isFullscreen ? "flex-1 min-h-0" : ""
+          }`}
         >
-          {/* Arena */}
+          {/* Arena (maximized to fill viewport height cleanly when fullscreen settings are hidden) */}
           <div
-            className={`relative w-full ${
-              isFullscreen ? "max-w-[820px]" : "max-w-[660px]"
+            className={`relative w-full lg:w-auto lg:flex-1 min-w-0 ${
+              isFullscreen ? "" : "max-w-[1140px]"
             }`}
+            style={
+              isFullscreen
+                ? {
+                    maxWidth: `min(1260px, calc((100dvh - 118px) * ${COLS} / ${ROWS}))`,
+                  }
+                : undefined
+            }
           >
             <div
               className={`relative w-full rounded-3xl border-2 ${theme.arenaBorder} shadow-[inset_0_2px_10px_rgba(30,41,59,0.06)] overflow-hidden`}
@@ -931,7 +997,7 @@ export default function WordSnakeGame({
                       top: `${t.r * cellH}%`,
                       width: `${t.span * cellW}%`,
                       height: `${cellH}%`,
-                      padding: "0 0.6%",
+                      padding: "0 0.4%",
                     }}
                   >
                     <span
@@ -946,8 +1012,7 @@ export default function WordSnakeGame({
                         fontFamily: "'Fredoka', sans-serif",
                         fontWeight: 600,
                         fontSize: `${fontCqw}cqw`,
-                        // generous, board-relative padding (≈ px-4 py-2 at full size)
-                        padding: "1.1cqw 2.4cqw",
+                        padding: "0.6cqw 1.3cqw",
                       }}
                     >
                       {text}
@@ -969,7 +1034,7 @@ export default function WordSnakeGame({
                 >
                   <span
                     className="px-3 py-1 rounded-2xl bg-white/95 border-2 border-amber-300 text-amber-800 whitespace-nowrap shadow-md"
-                    style={{ fontSize: "2.6cqw", fontFamily: "'Jua', sans-serif" }}
+                    style={{ fontSize: "1.9cqw", fontFamily: "'Jua', sans-serif" }}
                   >
                     {g.popup.text}
                   </span>
@@ -1180,9 +1245,9 @@ export default function WordSnakeGame({
                       <span>
                         {tGrade(
                           grade,
-                          "화면 맨 아래 ⚙️ 설정 바에서 목숨 개수, 속도, 단어 수, 벽 통과 모드를 자유롭게 바꿀 수 있어요!",
-                          "Adjust lives, speed, word count & wall-pass mode in the ⚙️ Settings bar below!",
-                          "Customize your lives, speed, word count, and wall collision rules in the ⚙️ Settings bar below!"
+                          "벽에 닿으면 목숨 1개와 몸 길이의 1/3만 줄고 그 자리에서 계속 이어할 수 있어요! (아래 ⚙️ 설정에서 바꿀 수 있어요)",
+                          "Hitting a wall only trims 1/3 of your length & 1 heart so you keep playing! Customize rules in ⚙️ Settings below!",
+                          "Hitting a wall only costs 1 life and 1/3 of your snake's length — never lose all your progress! Customize rules below."
                         )}
                       </span>
                     </li>
@@ -1616,9 +1681,10 @@ export default function WordSnakeGame({
       </div>
 
       {/* ───────────────────────────────────────────────────────────── */}
-      {/* Bottom Game Intensity & Custom Settings Bar (Zero Wrapping)   */}
+      {/* Bottom Game Intensity & Custom Settings Bar (Hidden in Fullscreen) */}
       {/* ───────────────────────────────────────────────────────────── */}
-      <div className="bg-white rounded-3xl border-2 border-amber-200/90 p-4 sm:p-5 shadow-2xs space-y-3.5 w-full max-w-5xl mx-auto">
+      {!isFullscreen && (
+      <div className="bg-white rounded-3xl border-2 border-amber-200/90 p-4 sm:p-5 shadow-2xs space-y-3.5 w-full shrink-0">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2 text-sm sm:text-base text-slate-800">
             <Settings2 size={18} className="text-emerald-600" />
@@ -1807,6 +1873,7 @@ export default function WordSnakeGame({
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 }
