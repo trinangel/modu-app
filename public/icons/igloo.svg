@@ -1,0 +1,16 @@
+<svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+  <!-- Snow base -->
+  <ellipse cx="256" cy="408" rx="224" ry="44" fill="#d0ebff" stroke="#1e1b2e" stroke-width="14"/>
+  <!-- Igloo dome -->
+  <path d="M64 388c0-118 86-212 192-212s192 94 192 212H64z" fill="#e7f5ff" stroke="#1e1b2e" stroke-width="14" stroke-linejoin="round"/>
+  <!-- Dome highlight -->
+  <path d="M256 176c92 0 168 74 186 172H70c18-98 94-172 186-172z" fill="#f8f9fa"/>
+  <!-- Ice block lines -->
+  <path d="M98 258h316M72 324h368" fill="none" stroke="#1e1b2e" stroke-width="12" stroke-linecap="round"/>
+  <path d="M256 176v82M176 258v66M336 258v66M136 324v64M376 324v64" fill="none" stroke="#1e1b2e" stroke-width="12" stroke-linecap="round"/>
+  <!-- Entrance tunnel -->
+  <path d="M180 404v-62c0-44 34-78 76-78s76 34 76 78v62H180z" fill="#a5d8ff" stroke="#1e1b2e" stroke-width="14" stroke-linejoin="round"/>
+  <!-- Inner doorway -->
+  <path d="M208 404v-52c0-28 22-50 48-50s48 22 48 50v52h-96z" fill="#339af0" stroke="#1e1b2e" stroke-width="14" stroke-linejoin="round"/>
+</svg>
+

@@ -1,0 +1,736 @@
+"use client";
+
+import { useState, useMemo } from "react";
+import {
+  Star,
+  ChevronLeft,
+  ChevronRight,
+  BookOpen,
+  Play,
+  RotateCw,
+  Plus,
+  FolderPlus,
+  Trash2,
+  Pencil,
+  Check,
+  X,
+  Search,
+  Gamepad2,
+} from "lucide-react";
+import { ViewId, VoiceGender, WordCollection } from "@/lib/types";
+import { GRADE3_WORDS } from "@/lib/data";
+import { GRADE3_CATEGORIES } from "@/data/grade3Vocab";
+import {
+  COLLECTION_EMOJIS,
+  QUICK_COLLECTION_PRESETS,
+  DEFAULT_COLLECTION_ID,
+  getCollectionWords,
+} from "@/lib/collections";
+import VocabCard from "./VocabCard";
+
+interface Props {
+  starredIds: Set<string>;
+  toggleStar: (id: string) => void;
+  setView: (v: ViewId) => void;
+  voiceGender?: VoiceGender;
+  collections: WordCollection[];
+  activeCollectionId: string;
+  setActiveCollectionId: (id: string) => void;
+  onCreateCollection: (name: string, emoji: string, initialWordIds?: string[]) => WordCollection;
+  onRenameCollection: (id: string, name: string, emoji?: string) => void;
+  onDeleteCollection: (id: string) => void;
+  onToggleWordInCollection: (collectionId: string, wordId: string) => void;
+}
+
+export default function MySetView({
+  starredIds,
+  toggleStar,
+  setView,
+  voiceGender = "female",
+  collections,
+  activeCollectionId,
+  setActiveCollectionId,
+  onCreateCollection,
+  onRenameCollection,
+  onDeleteCollection,
+  onToggleWordInCollection,
+}: Props) {
+  const [practiceMode, setPracticeMode] = useState<boolean>(false);
+  const [cardIndex, setCardIndex] = useState<number>(0);
+  const [globalFlipped, setGlobalFlipped] = useState<boolean>(false);
+
+  // Create collection state
+  const [isCreating, setIsCreating] = useState<boolean>(false);
+  const [newName, setNewName] = useState<string>("");
+  const [newEmoji, setNewEmoji] = useState<string>("📚");
+
+  // Rename collection state
+  const [isRenaming, setIsRenaming] = useState<boolean>(false);
+  const [renameText, setRenameText] = useState<string>("");
+  const [renameEmoji, setRenameEmoji] = useState<string>("⭐");
+
+  // Add/Remove words picker panel state (sourced from grade3Vocab / GRADE3_WORDS)
+  const [showWordPicker, setShowWordPicker] = useState<boolean>(false);
+  const [pickerCategory, setPickerCategory] = useState<string>("All");
+  const [pickerSearch, setPickerSearch] = useState<string>("");
+
+  const activeCollection = useMemo(
+    () =>
+      collections.find((c) => c.id === activeCollectionId) ??
+      collections[0],
+    [collections, activeCollectionId]
+  );
+
+  const activeWords = useMemo(
+    () =>
+      activeCollection
+        ? getCollectionWords(collections, activeCollection.id)
+        : [],
+    [collections, activeCollection]
+  );
+
+  // Filtered `grade3Vocab` words for the quick Word Picker
+  const pickerWords = useMemo(() => {
+    let list =
+      pickerCategory === "All"
+        ? GRADE3_WORDS
+        : GRADE3_WORDS.filter((w) => w.category === pickerCategory);
+    if (pickerSearch.trim()) {
+      const q = pickerSearch.toLowerCase().trim();
+      list = list.filter(
+        (w) =>
+          w.english.toLowerCase().includes(q) ||
+          w.korean.toLowerCase().includes(q)
+      );
+    }
+    return list;
+  }, [pickerCategory, pickerSearch]);
+
+  const handleSelectCollection = (id: string) => {
+    setActiveCollectionId(id);
+    setPracticeMode(false);
+    setCardIndex(0);
+    setIsRenaming(false);
+  };
+
+  const handleCreateSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newName.trim()) return;
+    const created = onCreateCollection(newName.trim(), newEmoji);
+    setActiveCollectionId(created.id);
+    setNewName("");
+    setNewEmoji("📚");
+    setIsCreating(false);
+    setShowWordPicker(true);
+  };
+
+  const handleStartRename = () => {
+    if (!activeCollection) return;
+    setRenameText(activeCollection.name);
+    setRenameEmoji(activeCollection.emoji);
+    setIsRenaming(true);
+  };
+
+  const handleRenameSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeCollection || !renameText.trim()) return;
+    onRenameCollection(activeCollection.id, renameText.trim(), renameEmoji);
+    setIsRenaming(false);
+  };
+
+  const handleCreateWithWord = (name: string, emoji: string, wordId: string) => {
+    onCreateCollection(name, emoji, [wordId]);
+  };
+
+  // Focused 1-by-1 Flashcard Practice Mode for the Active Collection
+  if (practiceMode && activeWords.length > 0) {
+    const safeIndex = Math.min(cardIndex, activeWords.length - 1);
+    const current = activeWords[safeIndex];
+    return (
+      <div className="animate-bounce-in space-y-6 max-w-xl mx-auto">
+        {/* Practice Top Bar */}
+        <div className="flex items-center justify-between bg-white p-4 rounded-2xl border border-amber-200 shadow-xs">
+          <button
+            onClick={() => setPracticeMode(false)}
+            className="flex items-center gap-1.5 text-slate-700 hover:text-slate-950 font-bold text-xs sm:text-sm bg-slate-100 hover:bg-slate-200 px-3.5 py-2 rounded-xl transition-colors cursor-pointer"
+          >
+            <ChevronLeft size={16} /> 단어장으로 돌아가기
+          </button>
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-black bg-amber-100 text-amber-900 px-3 py-1.5 rounded-lg border border-amber-200">
+              {activeCollection.emoji} {activeCollection.name}
+            </span>
+            <span className="text-xs font-bold text-slate-500">
+              {safeIndex + 1} / {activeWords.length}
+            </span>
+          </div>
+        </div>
+
+        {/* Practice Progress Bar */}
+        <div className="bg-slate-200 rounded-full h-3 overflow-hidden shadow-inner">
+          <div
+            className="bg-gradient-to-r from-amber-400 via-orange-400 to-yellow-400 h-full rounded-full transition-all duration-300"
+            style={{ width: `${((safeIndex + 1) / activeWords.length) * 100}%` }}
+          />
+        </div>
+
+        {/* Center Card */}
+        <div className="flex justify-center">
+          <div className="w-full max-w-sm">
+            <VocabCard
+              word={current}
+              isStarred={starredIds.has(current.id)}
+              onToggleStar={(wordId) =>
+                onToggleWordInCollection(activeCollection.id, wordId)
+              }
+              voiceGender={voiceGender}
+              forceFlipped={globalFlipped}
+              collections={collections}
+              onToggleWordInCollection={onToggleWordInCollection}
+              onCreateCollectionWithWord={handleCreateWithWord}
+            />
+          </div>
+        </div>
+
+        {/* Navigation Control Bar */}
+        <div className="flex items-center justify-center gap-4 pt-2">
+          <button
+            onClick={() => setCardIndex((i) => Math.max(0, i - 1))}
+            disabled={safeIndex === 0}
+            className="w-14 h-14 rounded-2xl bg-white border-2 border-slate-200 flex items-center justify-center hover:border-amber-400 disabled:opacity-40 transition-all text-slate-700 shadow-xs cursor-pointer"
+            title="이전 단어"
+          >
+            <ChevronLeft size={24} />
+          </button>
+
+          <button
+            onClick={() => setGlobalFlipped((prev) => !prev)}
+            className="px-5 py-3 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-xs sm:text-sm flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
+            title="카드 뒤집기"
+          >
+            <RotateCw size={15} />
+            <span>카드 뒤집기</span>
+          </button>
+
+          <button
+            onClick={() =>
+              setCardIndex((i) => Math.min(activeWords.length - 1, i + 1))
+            }
+            disabled={safeIndex === activeWords.length - 1}
+            className="w-14 h-14 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-500 hover:from-amber-500 hover:to-yellow-600 disabled:opacity-40 transition-all text-white shadow-md shadow-amber-300 flex items-center justify-center cursor-pointer"
+            title="다음 단어"
+          >
+            <ChevronRight size={24} />
+          </button>
+        </div>
+
+        {/* Dot navigation */}
+        <div className="flex gap-2 justify-center flex-wrap pt-2">
+          {activeWords.map((_, i) => (
+            <button
+              key={i}
+              onClick={() => setCardIndex(i)}
+              className={`w-3 h-3 rounded-full transition-all cursor-pointer ${
+                i === safeIndex
+                  ? "bg-amber-500 scale-125 shadow-xs"
+                  : "bg-slate-300 hover:bg-slate-400"
+              }`}
+            />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="animate-bounce-in space-y-6">
+      {/* ───────────────────────────────────────────────────────────── */}
+      {/* 1. Collections Selector & Creator Panel */}
+      {/* ───────────────────────────────────────────────────────────── */}
+      <div className="bg-white p-6 sm:p-8 rounded-3xl border border-amber-200/90 shadow-xs space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl sm:text-2xl font-normal text-amber-950 tracking-tight flex items-center gap-2">
+              <span>📁</span>
+              <span>나만의 단어장 (Word Collections)</span>
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+              나만의 단어장을 만들고 원하는 단어를 담아 연습해요!
+            </p>
+          </div>
+
+          <button
+            onClick={() => setIsCreating((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black bg-gradient-to-r from-amber-400 to-orange-400 hover:from-amber-500 hover:to-orange-500 text-white shadow-xs transition-all cursor-pointer self-start sm:self-auto"
+          >
+            <FolderPlus size={16} />
+            <span>+ 새 단어장 만들기</span>
+          </button>
+        </div>
+
+        {/* Inline New Collection Form */}
+        {isCreating && (
+          <form
+            onSubmit={handleCreateSubmit}
+            className="bg-amber-50/70 border-2 border-amber-200 rounded-2xl p-4 space-y-3 animate-fadeIn"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-black text-amber-950">
+                ✨ 새 단어장 만들기
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsCreating(false)}
+                className="text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            {/* Emoji Picker */}
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-xs font-bold text-slate-600 mr-1">아이콘:</span>
+              {COLLECTION_EMOJIS.map((em) => (
+                <button
+                  key={em}
+                  type="button"
+                  onClick={() => setNewEmoji(em)}
+                  className={`w-9 h-9 rounded-xl text-lg flex items-center justify-center transition-all cursor-pointer border ${
+                    newEmoji === em
+                      ? "bg-white border-amber-400 shadow-xs scale-110 ring-2 ring-amber-300"
+                      : "bg-white/60 border-amber-200/60 hover:bg-white"
+                  }`}
+                >
+                  {em}
+                </button>
+              ))}
+            </div>
+
+            {/* Name Input + Quick Presets */}
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="단어장 이름을 입력하세요 (예: 내가 좋아하는 동물, 1단원 복습)"
+                maxLength={24}
+                autoFocus
+                className="flex-1 px-3.5 py-2.5 rounded-xl bg-white border border-amber-300 text-sm font-bold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-400"
+              />
+              <button
+                type="submit"
+                disabled={!newName.trim()}
+                className="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-40 text-white font-black text-xs sm:text-sm transition-all cursor-pointer shrink-0"
+              >
+                단어장 생성
+              </button>
+            </div>
+
+            {/* Kid-friendly Quick Name Suggestions */}
+            <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+              <span className="text-[11px] font-bold text-amber-900/70">추천 이름:</span>
+              {QUICK_COLLECTION_PRESETS.map((preset) => (
+                <button
+                  key={preset.name}
+                  type="button"
+                  onClick={() => {
+                    setNewName(preset.name);
+                    setNewEmoji(preset.emoji);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-white hover:bg-amber-100/80 border border-amber-200 text-xs font-bold text-amber-950 transition-colors cursor-pointer"
+                >
+                  {preset.emoji} {preset.name}
+                </button>
+              ))}
+            </div>
+          </form>
+        )}
+
+        {/* Rectangular Collection Cards Grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 pt-1">
+          {collections.map((col) => {
+            const isSelected = col.id === activeCollection?.id;
+            return (
+              <button
+                key={col.id}
+                onClick={() => handleSelectCollection(col.id)}
+                className={`p-3.5 rounded-2xl border-2 text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
+                  isSelected
+                    ? "bg-amber-50/90 border-amber-400 shadow-xs ring-2 ring-amber-200/70"
+                    : "bg-slate-50/60 border-slate-200/80 hover:bg-amber-50/40 hover:border-amber-300"
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div
+                    className={`w-10 h-10 rounded-xl flex items-center justify-center text-xl shrink-0 ${
+                      isSelected
+                        ? "bg-amber-400 text-white shadow-2xs"
+                        : "bg-white border border-slate-200"
+                    }`}
+                  >
+                    {col.emoji}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-black text-slate-800 truncate">
+                      {col.name}
+                    </div>
+                    <div className="text-[11px] font-bold text-slate-500">
+                      {col.wordIds.length}단어 저장됨
+                    </div>
+                  </div>
+                </div>
+
+                <span
+                  className={`px-2 py-1 rounded-lg text-xs font-black shrink-0 ${
+                    isSelected
+                      ? "bg-amber-500 text-white"
+                      : "bg-slate-200/80 text-slate-700"
+                  }`}
+                >
+                  {col.wordIds.length}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* ───────────────────────────────────────────────────────────── */}
+      {/* 2. Active Collection Workspace Header & Toolbar */}
+      {/* ───────────────────────────────────────────────────────────── */}
+      {activeCollection && (
+        <div className="bg-white p-5 rounded-3xl border border-amber-200/90 shadow-xs space-y-4">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            {/* Active Collection Title or Rename Form */}
+            {isRenaming ? (
+              <form
+                onSubmit={handleRenameSubmit}
+                className="flex items-center gap-2 flex-wrap flex-1"
+              >
+                <div className="flex items-center gap-1">
+                  {COLLECTION_EMOJIS.slice(0, 6).map((em) => (
+                    <button
+                      key={em}
+                      type="button"
+                      onClick={() => setRenameEmoji(em)}
+                      className={`w-8 h-8 rounded-lg text-base flex items-center justify-center border cursor-pointer ${
+                        renameEmoji === em
+                          ? "bg-amber-100 border-amber-400"
+                          : "bg-slate-50 border-slate-200"
+                      }`}
+                    >
+                      {em}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="text"
+                  value={renameText}
+                  onChange={(e) => setRenameText(e.target.value)}
+                  maxLength={24}
+                  className="px-3 py-1.5 rounded-xl border border-amber-300 text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-400"
+                />
+                <button
+                  type="submit"
+                  className="px-3 py-1.5 rounded-xl bg-amber-500 text-white text-xs font-black flex items-center gap-1 cursor-pointer"
+                >
+                  <Check size={14} /> 저장
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsRenaming(false)}
+                  className="px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-600 text-xs font-bold cursor-pointer"
+                >
+                  취소
+                </button>
+              </form>
+            ) : (
+              <div className="flex items-center gap-3.5">
+                <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-amber-400 to-orange-400 flex items-center justify-center text-2xl text-white shadow-sm shrink-0">
+                  {activeCollection.emoji}
+                </div>
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-xl sm:text-2xl font-black text-amber-950 tracking-tight">
+                      {activeCollection.name}
+                    </h2>
+                    <span className="bg-amber-100 text-amber-900 text-xs font-black px-2.5 py-0.5 rounded-lg border border-amber-200">
+                      {activeWords.length}단어
+                    </span>
+                    {activeWords.length > 0 && (
+                      <span
+                        className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-bold px-2.5 py-0.5 rounded-lg"
+                        title="이 단어장은 게임 모드에서 바로 불러와 사용할 수 있습니다"
+                      >
+                        <Gamepad2 size={12} />
+                        <span>게임 연동 준비됨</span>
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-3 mt-1">
+                    {!activeCollection.isDefault && (
+                      <button
+                        onClick={handleStartRename}
+                        className="text-xs font-bold text-slate-500 hover:text-amber-800 flex items-center gap-1 cursor-pointer"
+                      >
+                        <Pencil size={12} /> 이름·아이콘 변경
+                      </button>
+                    )}
+                    {(activeCollection.id !== DEFAULT_COLLECTION_ID ||
+                      activeWords.length > 0) && (
+                      <button
+                        onClick={() => {
+                          onDeleteCollection(activeCollection.id);
+                          if (activeCollection.id !== DEFAULT_COLLECTION_ID) {
+                            setActiveCollectionId(DEFAULT_COLLECTION_ID);
+                          }
+                        }}
+                        className="text-xs font-bold text-rose-500 hover:text-rose-700 flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 size={12} />
+                        <span>
+                          {activeCollection.id === DEFAULT_COLLECTION_ID
+                            ? "단어장 비우기"
+                            : "단어장 삭제"}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Action Buttons */}
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                onClick={() => setShowWordPicker((prev) => !prev)}
+                className={`flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black transition-all border cursor-pointer ${
+                  showWordPicker
+                    ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
+                    : "bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100"
+                }`}
+              >
+                <Plus size={15} />
+                <span>{showWordPicker ? "단어 선택창 닫기" : "단어 추가 / 빼기"}</span>
+              </button>
+
+              {activeWords.length > 0 && (
+                <>
+                  <button
+                    onClick={() => setGlobalFlipped((prev) => !prev)}
+                    className={`flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all border cursor-pointer ${
+                      globalFlipped
+                        ? "bg-amber-400 text-white border-amber-400"
+                        : "bg-white text-amber-950 border-amber-300 hover:bg-amber-50"
+                    }`}
+                  >
+                    <RotateCw
+                      size={14}
+                      className={globalFlipped ? "rotate-180 transition-transform" : ""}
+                    />
+                    <span>{globalFlipped ? "앞면 보기" : "전체 뒤집기"}</span>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      setPracticeMode(true);
+                      setCardIndex(0);
+                    }}
+                    className="bg-gradient-to-r from-amber-400 via-amber-500 to-orange-500 hover:from-amber-500 hover:to-orange-600 text-white font-black px-4 py-2.5 rounded-xl transition-all shadow-xs flex items-center gap-1.5 text-xs sm:text-sm cursor-pointer"
+                  >
+                    <Play size={14} fill="white" />
+                    <span>1장씩 집중 연습</span>
+                  </button>
+
+                  {activeWords.length >= 2 && (
+                    <button
+                      onClick={() => setView("game")}
+                      className="bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white font-black px-4 py-2.5 rounded-xl transition-all shadow-xs flex items-center gap-1.5 text-xs sm:text-sm cursor-pointer"
+                    >
+                      <Gamepad2 size={15} />
+                      <span>매칭 게임 하기</span>
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* ───────────────────────────────────────────────────────── */}
+          {/* Quick Word Picker Drawer (Add/Remove from grade3Vocab) */}
+          {/* ───────────────────────────────────────────────────────── */}
+          {showWordPicker && (
+            <div className="border-t border-amber-100 pt-4 space-y-3 animate-fadeIn">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="text-xs sm:text-sm font-black text-indigo-950 flex items-center gap-1.5">
+                  <span>✨</span>
+                  <span>
+                    3학년 필수 단어에서 &lsquo;{activeCollection.name}&rsquo;에 담을 단어를 클릭하세요!
+                  </span>
+                </div>
+
+                {/* Search Input */}
+                <div className="relative w-full sm:w-64">
+                  <Search
+                    size={15}
+                    className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                  />
+                  <input
+                    type="text"
+                    value={pickerSearch}
+                    onChange={(e) => setPickerSearch(e.target.value)}
+                    placeholder="단어 또는 한국어 뜻 검색..."
+                    className="w-full pl-8 pr-7 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:bg-white"
+                  />
+                  {pickerSearch && (
+                    <button
+                      onClick={() => setPickerSearch("")}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Category Filter Boxes */}
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setPickerCategory("All")}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
+                    pickerCategory === "All"
+                      ? "bg-indigo-600 text-white border-indigo-600 font-black"
+                      : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-indigo-50"
+                  }`}
+                >
+                  🌈 전체 ({GRADE3_WORDS.length})
+                </button>
+                {GRADE3_CATEGORIES.map((cat) => (
+                  <button
+                    key={cat.key}
+                    type="button"
+                    onClick={() => setPickerCategory(cat.key)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
+                      pickerCategory === cat.key
+                        ? "bg-indigo-600 text-white border-indigo-600 font-black"
+                        : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-indigo-50"
+                    }`}
+                  >
+                    {cat.emoji} {cat.key}
+                  </button>
+                ))}
+              </div>
+
+              {/* Word Chips Grid */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2 max-h-72 overflow-y-auto p-1">
+                {pickerWords.map((w) => {
+                  const isSelected = activeCollection.wordIds.includes(w.id);
+                  return (
+                    <button
+                      key={w.id}
+                      type="button"
+                      onClick={() =>
+                        onToggleWordInCollection(activeCollection.id, w.id)
+                      }
+                      className={`p-2.5 rounded-xl border text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
+                        isSelected
+                          ? "bg-indigo-50 border-indigo-400 text-indigo-950 shadow-2xs"
+                          : "bg-white border-slate-200/90 text-slate-700 hover:border-amber-300 hover:bg-amber-50/30"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="text-lg shrink-0">{w.emoji}</span>
+                        <div className="min-w-0">
+                          <div
+                            className="text-xs sm:text-sm font-bold truncate font-english"
+                            style={{ fontFamily: "'Fredoka', sans-serif" }}
+                          >
+                            {w.english}
+                          </div>
+                          <div
+                            className="text-xs text-slate-600 font-semibold truncate font-korean"
+                            style={{ fontFamily: "'Poor Story', sans-serif" }}
+                          >
+                            {w.korean}
+                          </div>
+                        </div>
+                      </div>
+                      <span
+                        className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 ${
+                          isSelected
+                            ? "bg-indigo-600 text-white"
+                            : "bg-slate-100 text-transparent border border-slate-300"
+                        }`}
+                      >
+                        <Check size={12} strokeWidth={3} />
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ───────────────────────────────────────────────────────────── */}
+      {/* 3. Cards in Active Collection (or Kid-Friendly Empty State) */}
+      {/* ───────────────────────────────────────────────────────────── */}
+      {activeWords.length === 0 ? (
+        <div className="bg-white rounded-3xl border border-amber-200/80 py-14 px-6 text-center max-w-xl mx-auto space-y-5 shadow-xs">
+          <div className="w-20 h-20 rounded-2xl bg-amber-100/80 border border-amber-200 flex items-center justify-center text-4xl mx-auto">
+            {activeCollection?.emoji || "⭐"}
+          </div>
+
+          <div className="space-y-1.5">
+            <h3 className="text-xl font-black text-slate-800">
+              &lsquo;{activeCollection?.name}&rsquo;에 아직 단어가 없어요!
+            </h3>
+            <p className="text-slate-600 text-xs sm:text-sm font-medium leading-relaxed">
+              <strong>&ldquo;단어 추가 / 빼기&rdquo;</strong> 버튼을 눌러 3학년 필수 단어를 골라 담거나,{" "}
+              교과서 단어장에서 카드의 <strong>⭐별표</strong> 버튼을 눌러 단어장에 담아보세요!
+            </p>
+          </div>
+
+          <div className="flex items-center justify-center gap-3 flex-wrap">
+            <button
+              onClick={() => setShowWordPicker(true)}
+              className="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white font-black px-5 py-3 rounded-xl transition-all shadow-xs text-xs sm:text-sm cursor-pointer"
+            >
+              <Plus size={16} />
+              <span>여기서 바로 단어 골라 담기</span>
+            </button>
+
+            <button
+              onClick={() => setView("vocabulary")}
+              className="inline-flex items-center gap-2 bg-amber-100 hover:bg-amber-200 text-amber-950 font-bold px-5 py-3 rounded-xl transition-all text-xs sm:text-sm cursor-pointer"
+            >
+              <BookOpen size={16} />
+              <span>교과서 단어장으로 이동</span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 sm:gap-7">
+          {activeWords.map((word) => (
+            <VocabCard
+              key={word.id}
+              word={word}
+              isStarred={activeCollection.wordIds.includes(word.id)}
+              onToggleStar={(wordId) =>
+                onToggleWordInCollection(activeCollection.id, wordId)
+              }
+              voiceGender={voiceGender}
+              forceFlipped={globalFlipped}
+              collections={collections}
+              onToggleWordInCollection={onToggleWordInCollection}
+              onCreateCollectionWithWord={handleCreateWithWord}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

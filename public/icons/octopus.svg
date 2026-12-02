@@ -1,0 +1,24 @@
+<svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+  <!-- Back tentacles -->
+  <path d="M96 320c-36 16-58 54-44 88 12 28 48 34 68 12 16-18 22-46 38-64" fill="#e599f7" stroke="#1e1b2e" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M416 320c36 16 58 54 44 88-12 28-48 34-68 12-16-18-22-46-38-64" fill="#e599f7" stroke="#1e1b2e" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Front tentacles -->
+  <path d="M156 328c-22 36-38 96-6 124 26 22 64 4 70-32 4-24 8-52 16-72" fill="#f783ac" stroke="#1e1b2e" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M356 328c22 36 38 96 6 124-26 22-64 4-70-32-4-24-8-52-16-72" fill="#f783ac" stroke="#1e1b2e" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M232 340c-8 44-8 106 24 106s32-62 24-106" fill="#f783ac" stroke="#1e1b2e" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Head -->
+  <path d="M120 220c0-78 60-140 136-140s136 62 136 140c0 58-34 108-84 124H204c-50-16-84-66-84-124z" fill="#f783ac" stroke="#1e1b2e" stroke-width="14" stroke-linejoin="round"/>
+  <!-- Head highlight -->
+  <ellipse cx="204" cy="142" rx="28" ry="16" transform="rotate(-25 204 142)" fill="#faa2c1"/>
+  <!-- Eyes -->
+  <circle cx="204" cy="228" r="14" fill="#1e1b2e"/>
+  <circle cx="308" cy="228" r="14" fill="#1e1b2e"/>
+  <circle cx="199" cy="223" r="4" fill="#ffffff"/>
+  <circle cx="303" cy="223" r="4" fill="#ffffff"/>
+  <!-- Cheeks -->
+  <ellipse cx="174" cy="252" rx="16" ry="10" fill="#ffdeeb"/>
+  <ellipse cx="338" cy="252" rx="16" ry="10" fill="#ffdeeb"/>
+  <!-- Smile -->
+  <path d="M234 256q22 20 44 0" fill="none" stroke="#1e1b2e" stroke-width="12" stroke-linecap="round"/>
+</svg>
+

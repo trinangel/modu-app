@@ -1,0 +1,27 @@
+<svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+  <!-- Hair back -->
+  <path d="M116 250c0-88 62-150 140-150s140 62 140 150v120c0 22-18 40-40 40H156c-22 0-40-18-40-40V250z" fill="#7c4dff" stroke="#1e1b2e" stroke-width="14" stroke-linejoin="round"/>
+  <!-- Dress / shoulders -->
+  <path d="M128 468c16-64 64-98 128-98s112 34 128 98H128z" fill="#ff6b9d" stroke="#1e1b2e" stroke-width="14" stroke-linejoin="round"/>
+  <path d="M210 374l46 50 46-50" fill="#fff3b0" stroke="#1e1b2e" stroke-width="12" stroke-linejoin="round"/>
+  <!-- Ears -->
+  <circle cx="146" cy="274" r="24" fill="#ffd6b8" stroke="#1e1b2e" stroke-width="14"/>
+  <circle cx="366" cy="274" r="24" fill="#ffd6b8" stroke="#1e1b2e" stroke-width="14"/>
+  <!-- Face -->
+  <path d="M160 226c0-54 43-96 96-96s96 42 96 96v46c0 54-43 98-96 98s-96-44-96-98v-46z" fill="#ffe2c8" stroke="#1e1b2e" stroke-width="14" stroke-linejoin="round"/>
+  <!-- Cheeks -->
+  <ellipse cx="196" cy="292" rx="16" ry="10" fill="#ff9eb5"/>
+  <ellipse cx="316" cy="292" rx="16" ry="10" fill="#ff9eb5"/>
+  <!-- Eyes -->
+  <circle cx="212" cy="262" r="10" fill="#1e1b2e"/>
+  <circle cx="300" cy="262" r="10" fill="#1e1b2e"/>
+  <!-- Smile -->
+  <path d="M234 300q22 20 44 0" fill="none" stroke="#1e1b2e" stroke-width="12" stroke-linecap="round"/>
+  <!-- Golden Crown -->
+  <path d="M148 188l22-86 52 46 34-66 34 66 52-46 22 86H148z" fill="#ffd43b" stroke="#1e1b2e" stroke-width="14" stroke-linejoin="round"/>
+  <rect x="144" y="182" width="224" height="28" rx="12" fill="#fab005" stroke="#1e1b2e" stroke-width="14"/>
+  <circle cx="256" cy="152" r="12" fill="#ff6b9d" stroke="#1e1b2e" stroke-width="10"/>
+  <circle cx="194" cy="160" r="9" fill="#4dabf7" stroke="#1e1b2e" stroke-width="8"/>
+  <circle cx="318" cy="160" r="9" fill="#4dabf7" stroke="#1e1b2e" stroke-width="8"/>
+</svg>
+
