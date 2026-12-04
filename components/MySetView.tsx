@@ -3,6 +3,7 @@
 import { useState, useMemo } from "react";
 import {
   Star,
+  ArrowLeft,
   ChevronLeft,
   ChevronRight,
   BookOpen,
@@ -15,7 +16,7 @@ import {
   Check,
   X,
   Search,
-  Gamepad2,
+  CheckCircle2,
 } from "lucide-react";
 import { ViewId, VoiceGender, WordCollection } from "@/lib/types";
 import { GRADE3_WORDS } from "@/lib/data";
@@ -27,6 +28,7 @@ import {
   getCollectionWords,
 } from "@/lib/collections";
 import VocabCard from "./VocabCard";
+import SelfCheckPanel from "./SelfCheckPanel";
 
 interface Props {
   starredIds: Set<string>;
@@ -55,6 +57,7 @@ export default function MySetView({
   onDeleteCollection,
   onToggleWordInCollection,
 }: Props) {
+  const [viewMode, setViewMode] = useState<"cards" | "selfcheck">("cards");
   const [practiceMode, setPracticeMode] = useState<boolean>(false);
   const [cardIndex, setCardIndex] = useState<number>(0);
   const [globalFlipped, setGlobalFlipped] = useState<boolean>(false);
@@ -68,6 +71,9 @@ export default function MySetView({
   const [isRenaming, setIsRenaming] = useState<boolean>(false);
   const [renameText, setRenameText] = useState<string>("");
   const [renameEmoji, setRenameEmoji] = useState<string>("⭐");
+
+  // Delete / Clear confirmation modal state
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState<boolean>(false);
 
   // Add/Remove words picker panel state (sourced from grade3Vocab / GRADE3_WORDS)
   const [showWordPicker, setShowWordPicker] = useState<boolean>(false);
@@ -111,6 +117,7 @@ export default function MySetView({
     setPracticeMode(false);
     setCardIndex(0);
     setIsRenaming(false);
+    setShowDeleteConfirm(false);
   };
 
   const handleCreateSubmit = (e: React.FormEvent) => {
@@ -121,6 +128,7 @@ export default function MySetView({
     setNewName("");
     setNewEmoji("📚");
     setIsCreating(false);
+    setViewMode("cards");
     setShowWordPicker(true);
   };
 
@@ -147,77 +155,77 @@ export default function MySetView({
     const safeIndex = Math.min(cardIndex, activeWords.length - 1);
     const current = activeWords[safeIndex];
     return (
-      <div className="animate-bounce-in space-y-6 max-w-xl mx-auto">
-        {/* Practice Top Bar */}
-        <div className="flex items-center justify-between bg-white p-4 rounded-2xl border border-amber-200 shadow-xs">
+      <div className="animate-bounce-in space-y-3 sm:space-y-4 w-full">
+        {/* Minimal Top Row Directly on Page Background: Back Arrow + Progress Bar */}
+        <div className="flex items-center gap-3 sm:gap-4 w-full">
           <button
+            type="button"
             onClick={() => setPracticeMode(false)}
-            className="flex items-center gap-1.5 text-slate-700 hover:text-slate-950 font-bold text-xs sm:text-sm bg-slate-100 hover:bg-slate-200 px-3.5 py-2 rounded-xl transition-colors cursor-pointer"
+            aria-label="단어장으로 돌아가기"
+            title="단어장으로 돌아가기"
+            className="w-10 h-10 -ml-1.5 rounded-full flex items-center justify-center text-amber-950/85 hover:text-amber-950 hover:bg-amber-200/45 transition-colors cursor-pointer shrink-0"
           >
-            <ChevronLeft size={16} /> 단어장으로 돌아가기
+            <ArrowLeft size={24} />
           </button>
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-black bg-amber-100 text-amber-900 px-3 py-1.5 rounded-lg border border-amber-200">
-              {activeCollection.emoji} {activeCollection.name}
-            </span>
-            <span className="text-xs font-bold text-slate-500">
-              {safeIndex + 1} / {activeWords.length}
-            </span>
+
+          <div className="flex-1 bg-amber-200/60 rounded-full h-3 overflow-hidden shadow-inner">
+            <div
+              className="bg-gradient-to-r from-amber-400 via-orange-400 to-yellow-400 h-full rounded-full transition-all duration-300"
+              style={{ width: `${((safeIndex + 1) / activeWords.length) * 100}%` }}
+            />
           </div>
+
+          <span className="text-sm sm:text-base font-normal text-amber-950/75 tabular-nums shrink-0">
+            {safeIndex + 1} / {activeWords.length}
+          </span>
         </div>
 
-        {/* Practice Progress Bar */}
-        <div className="bg-slate-200 rounded-full h-3 overflow-hidden shadow-inner">
-          <div
-            className="bg-gradient-to-r from-amber-400 via-orange-400 to-yellow-400 h-full rounded-full transition-all duration-300"
-            style={{ width: `${((safeIndex + 1) / activeWords.length) * 100}%` }}
+        {/* Full-Width Practice Card */}
+        <div className="w-full">
+          <VocabCard
+            word={current}
+            isStarred={starredIds.has(current.id)}
+            onToggleStar={(wordId) =>
+              onToggleWordInCollection(activeCollection.id, wordId)
+            }
+            voiceGender={voiceGender}
+            forceFlipped={globalFlipped}
+            cardHeight="20rem"
+            collections={collections}
+            onToggleWordInCollection={onToggleWordInCollection}
+            onCreateCollectionWithWord={handleCreateWithWord}
           />
         </div>
 
-        {/* Center Card */}
-        <div className="flex justify-center">
-          <div className="w-full max-w-sm">
-            <VocabCard
-              word={current}
-              isStarred={starredIds.has(current.id)}
-              onToggleStar={(wordId) =>
-                onToggleWordInCollection(activeCollection.id, wordId)
-              }
-              voiceGender={voiceGender}
-              forceFlipped={globalFlipped}
-              collections={collections}
-              onToggleWordInCollection={onToggleWordInCollection}
-              onCreateCollectionWithWord={handleCreateWithWord}
-            />
-          </div>
-        </div>
-
-        {/* Navigation Control Bar */}
-        <div className="flex items-center justify-center gap-4 pt-2">
+        {/* Compact Navigation Control Bar */}
+        <div className="flex items-center justify-center gap-4">
           <button
+            type="button"
             onClick={() => setCardIndex((i) => Math.max(0, i - 1))}
             disabled={safeIndex === 0}
-            className="w-14 h-14 rounded-2xl bg-white border-2 border-slate-200 flex items-center justify-center hover:border-amber-400 disabled:opacity-40 transition-all text-slate-700 shadow-xs cursor-pointer"
+            className="w-12 h-12 rounded-2xl bg-white border-2 border-slate-200 flex items-center justify-center hover:border-amber-400 disabled:opacity-40 transition-all text-slate-700 shadow-xs cursor-pointer"
             title="이전 단어"
           >
             <ChevronLeft size={24} />
           </button>
 
           <button
+            type="button"
             onClick={() => setGlobalFlipped((prev) => !prev)}
-            className="px-5 py-3 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-xs sm:text-sm flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer"
+            className="h-12 px-6 rounded-2xl bg-amber-100 hover:bg-amber-200 text-amber-950 font-normal text-base flex items-center gap-2 transition-colors shadow-xs cursor-pointer"
             title="카드 뒤집기"
           >
-            <RotateCw size={15} />
+            <RotateCw size={17} />
             <span>카드 뒤집기</span>
           </button>
 
           <button
+            type="button"
             onClick={() =>
               setCardIndex((i) => Math.min(activeWords.length - 1, i + 1))
             }
             disabled={safeIndex === activeWords.length - 1}
-            className="w-14 h-14 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-500 hover:from-amber-500 hover:to-yellow-600 disabled:opacity-40 transition-all text-white shadow-md shadow-amber-300 flex items-center justify-center cursor-pointer"
+            className="w-12 h-12 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-500 hover:from-amber-500 hover:to-yellow-600 disabled:opacity-40 transition-all text-white shadow-md shadow-amber-300 flex items-center justify-center cursor-pointer"
             title="다음 단어"
           >
             <ChevronRight size={24} />
@@ -225,12 +233,12 @@ export default function MySetView({
         </div>
 
         {/* Dot navigation */}
-        <div className="flex gap-2 justify-center flex-wrap pt-2">
+        <div className="flex gap-2 justify-center flex-wrap">
           {activeWords.map((_, i) => (
             <button
               key={i}
               onClick={() => setCardIndex(i)}
-              className={`w-3 h-3 rounded-full transition-all cursor-pointer ${
+              className={`w-2.5 h-2.5 rounded-full transition-all cursor-pointer ${
                 i === safeIndex
                   ? "bg-amber-500 scale-125 shadow-xs"
                   : "bg-slate-300 hover:bg-slate-400"
@@ -239,6 +247,21 @@ export default function MySetView({
           ))}
         </div>
       </div>
+    );
+  }
+
+  // Focused Self-Check Mode for the Active Collection
+  if (viewMode === "selfcheck") {
+    return (
+      <SelfCheckPanel
+        words={activeWords}
+        collectionName={activeCollection?.name ?? "기본 단어장"}
+        collectionEmoji={activeCollection?.emoji ?? "⭐"}
+        voiceGender={voiceGender}
+        onExitToCards={() => setViewMode("cards")}
+        onGoToVocabulary={() => setView("vocabulary")}
+        onOpenWordPicker={() => setShowWordPicker(true)}
+      />
     );
   }
 
@@ -457,15 +480,6 @@ export default function MySetView({
                     <span className="bg-amber-100 text-amber-900 text-xs font-black px-2.5 py-0.5 rounded-lg border border-amber-200">
                       {activeWords.length}단어
                     </span>
-                    {activeWords.length > 0 && (
-                      <span
-                        className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-bold px-2.5 py-0.5 rounded-lg"
-                        title="이 단어장은 게임 모드에서 바로 불러와 사용할 수 있습니다"
-                      >
-                        <Gamepad2 size={12} />
-                        <span>게임 연동 준비됨</span>
-                      </span>
-                    )}
                   </div>
 
                   <div className="flex items-center gap-3 mt-1">
@@ -480,12 +494,8 @@ export default function MySetView({
                     {(activeCollection.id !== DEFAULT_COLLECTION_ID ||
                       activeWords.length > 0) && (
                       <button
-                        onClick={() => {
-                          onDeleteCollection(activeCollection.id);
-                          if (activeCollection.id !== DEFAULT_COLLECTION_ID) {
-                            setActiveCollectionId(DEFAULT_COLLECTION_ID);
-                          }
-                        }}
+                        type="button"
+                        onClick={() => setShowDeleteConfirm(true)}
                         className="text-xs font-bold text-rose-500 hover:text-rose-700 flex items-center gap-1 cursor-pointer"
                       >
                         <Trash2 size={12} />
@@ -501,59 +511,65 @@ export default function MySetView({
               </div>
             )}
 
-            {/* Action Buttons */}
-            <div className="flex items-center gap-2 flex-wrap">
+            {/* Action Buttons: Add/Remove → Flip All → Flashcard Review → Self Check (Equal Width) */}
+            <div className="grid grid-cols-2 sm:grid-flow-col sm:auto-cols-fr gap-2 w-full lg:w-auto">
               <button
+                type="button"
                 onClick={() => setShowWordPicker((prev) => !prev)}
-                className={`flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-black transition-all border cursor-pointer ${
+                className={`w-full h-11 flex items-center justify-center gap-1.5 px-3.5 rounded-xl text-sm sm:text-base font-normal whitespace-nowrap transition-all border cursor-pointer ${
                   showWordPicker
                     ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
                     : "bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100"
                 }`}
               >
-                <Plus size={15} />
-                <span>{showWordPicker ? "단어 선택창 닫기" : "단어 추가 / 빼기"}</span>
+                <Plus size={16} className="shrink-0" />
+                <span>{showWordPicker ? "선택창 닫기" : "단어 추가 / 빼기"}</span>
               </button>
 
               {activeWords.length > 0 && (
                 <>
                   <button
+                    type="button"
                     onClick={() => setGlobalFlipped((prev) => !prev)}
-                    className={`flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all border cursor-pointer ${
+                    className={`w-full h-11 flex items-center justify-center gap-1.5 px-3.5 rounded-xl text-sm sm:text-base font-normal whitespace-nowrap transition-all border cursor-pointer ${
                       globalFlipped
                         ? "bg-amber-400 text-white border-amber-400"
                         : "bg-white text-amber-950 border-amber-300 hover:bg-amber-50"
                     }`}
                   >
                     <RotateCw
-                      size={14}
-                      className={globalFlipped ? "rotate-180 transition-transform" : ""}
+                      size={15}
+                      className={`shrink-0 ${globalFlipped ? "rotate-180 transition-transform" : ""}`}
                     />
                     <span>{globalFlipped ? "앞면 보기" : "전체 뒤집기"}</span>
                   </button>
 
                   <button
+                    type="button"
                     onClick={() => {
                       setPracticeMode(true);
                       setCardIndex(0);
                     }}
-                    className="bg-gradient-to-r from-amber-400 via-amber-500 to-orange-500 hover:from-amber-500 hover:to-orange-600 text-white font-black px-4 py-2.5 rounded-xl transition-all shadow-xs flex items-center gap-1.5 text-xs sm:text-sm cursor-pointer"
+                    className="w-full h-11 bg-gradient-to-r from-amber-400 via-amber-500 to-orange-500 hover:from-amber-500 hover:to-orange-600 text-white font-normal px-3.5 rounded-xl transition-all shadow-xs flex items-center justify-center gap-1.5 text-sm sm:text-base whitespace-nowrap cursor-pointer"
                   >
-                    <Play size={14} fill="white" />
+                    <Play size={15} fill="white" className="shrink-0" />
                     <span>1장씩 집중 연습</span>
                   </button>
-
-                  {activeWords.length >= 2 && (
-                    <button
-                      onClick={() => setView("game")}
-                      className="bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white font-black px-4 py-2.5 rounded-xl transition-all shadow-xs flex items-center gap-1.5 text-xs sm:text-sm cursor-pointer"
-                    >
-                      <Gamepad2 size={15} />
-                      <span>매칭 게임 하기</span>
-                    </button>
-                  )}
                 </>
               )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode("selfcheck");
+                  setShowWordPicker(false);
+                  setPracticeMode(false);
+                }}
+                className="w-full h-11 bg-gradient-to-r from-sky-500 to-indigo-500 hover:from-sky-600 hover:to-indigo-600 text-white font-normal px-3.5 rounded-xl transition-all shadow-xs flex items-center justify-center gap-1.5 text-sm sm:text-base whitespace-nowrap cursor-pointer"
+              >
+                <CheckCircle2 size={16} className="shrink-0" />
+                <span>셀프 체크</span>
+              </button>
             </div>
           </div>
 
@@ -676,7 +692,7 @@ export default function MySetView({
       )}
 
       {/* ───────────────────────────────────────────────────────────── */}
-      {/* 3. Cards in Active Collection (or Kid-Friendly Empty State) */}
+      {/* 3. Cards in Active Collection (or Kid-Friendly Empty State)   */}
       {/* ───────────────────────────────────────────────────────────── */}
       {activeWords.length === 0 ? (
         <div className="bg-white rounded-3xl border border-amber-200/80 py-14 px-6 text-center max-w-xl mx-auto space-y-5 shadow-xs">
@@ -686,11 +702,11 @@ export default function MySetView({
 
           <div className="space-y-1.5">
             <h3 className="text-xl font-black text-slate-800">
-              &lsquo;{activeCollection?.name}&rsquo;에 아직 단어가 없어요!
+              &lsquo;{activeCollection?.name}&rsquo;에 아직 별표 단어가 없어요!
             </h3>
             <p className="text-slate-600 text-xs sm:text-sm font-medium leading-relaxed">
-              <strong>&ldquo;단어 추가 / 빼기&rdquo;</strong> 버튼을 눌러 3학년 필수 단어를 골라 담거나,{" "}
-              교과서 단어장에서 카드의 <strong>⭐별표</strong> 버튼을 눌러 단어장에 담아보세요!
+              교과서 단어장에서 카드의 <strong>⭐ 별표</strong> 버튼을 눌러 단어를 먼저 담아 보세요!
+              단어를 모으면 <strong>카드 보기</strong>와 <strong>셀프 체크</strong>로 부담 없이 복습할 수 있어요.
             </p>
           </div>
 
@@ -729,6 +745,87 @@ export default function MySetView({
               onCreateCollectionWithWord={handleCreateWithWord}
             />
           ))}
+        </div>
+      )}
+
+      {/* ───────────────────────────────────────────────────────────── */}
+      {/* 4. Korean Confirmation Pop-up Modal for Clear / Delete List   */}
+      {/* ───────────────────────────────────────────────────────────── */}
+      {showDeleteConfirm && activeCollection && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-xs p-4 animate-fadeIn"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-collection-modal-title"
+          onClick={() => setShowDeleteConfirm(false)}
+        >
+          <div
+            className="w-full max-w-lg bg-white rounded-3xl border-2 border-rose-200 p-7 sm:p-8 shadow-xl space-y-6 animate-bounce-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-col items-center text-center space-y-3">
+              <div className="w-16 h-16 rounded-2xl bg-rose-50 border-2 border-rose-200 flex items-center justify-center text-rose-500">
+                <Trash2 size={30} />
+              </div>
+
+              <h3
+                id="delete-collection-modal-title"
+                className="text-2xl sm:text-3xl font-normal text-slate-800"
+              >
+                {activeCollection.id === DEFAULT_COLLECTION_ID
+                  ? "정말 단어장을 비울까요?"
+                  : "정말 단어장을 삭제할까요?"}
+              </h3>
+
+              <p className="text-base sm:text-lg text-slate-600 font-normal leading-relaxed">
+                {activeCollection.id === DEFAULT_COLLECTION_ID ? (
+                  <>
+                    <span className="text-slate-900">&lsquo;{activeCollection.name}&rsquo;</span>에 저장된{" "}
+                    <span className="text-rose-600">{activeWords.length}개의 단어</span>가
+                    모두 사라져요. 지운 단어는 다시 되돌릴 수 없어요!
+                  </>
+                ) : activeWords.length > 0 ? (
+                  <>
+                    <span className="text-slate-900">&lsquo;{activeCollection.name}&rsquo;</span> 단어장과 저장된{" "}
+                    <span className="text-rose-600">{activeWords.length}개의 단어</span>가
+                    모두 삭제돼요. 삭제한 단어장은 다시 되돌릴 수 없어요!
+                  </>
+                ) : (
+                  <>
+                    <span className="text-slate-900">&lsquo;{activeCollection.name}&rsquo;</span> 단어장이 목록에서
+                    삭제돼요. 정말 삭제할까요?
+                  </>
+                )}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowDeleteConfirm(false)}
+                className="py-3.5 px-4 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-normal text-base sm:text-lg transition-colors cursor-pointer"
+              >
+                아니요, 그대로 둘래요
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const targetId = activeCollection.id;
+                  setShowDeleteConfirm(false);
+                  onDeleteCollection(targetId);
+                  if (targetId !== DEFAULT_COLLECTION_ID) {
+                    setActiveCollectionId(DEFAULT_COLLECTION_ID);
+                  }
+                }}
+                className="py-3.5 px-4 rounded-2xl bg-rose-500 hover:bg-rose-600 text-white font-normal text-base sm:text-lg shadow-sm transition-colors cursor-pointer"
+              >
+                {activeCollection.id === DEFAULT_COLLECTION_ID
+                  ? "네, 비울게요"
+                  : "네, 삭제할게요"}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

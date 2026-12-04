@@ -15,7 +15,7 @@ import {
   Puzzle,
 } from "lucide-react";
 import { Grade, ViewId, VoiceGender } from "@/lib/types";
-import { speakText } from "@/lib/tts";
+import { speakText, type SpeakOptions } from "@/lib/tts";
 import { tGrade } from "@/utils/gradeLanguage";
 import {
   ALPHABET_STROKE_ORDER,
@@ -298,6 +298,88 @@ export default function PhonicsModule({
 
   const theme = GRADE_PHONICS_THEMES[grade];
   const categories = GRADE_PHONICS_CATEGORIES[grade];
+
+  const bannerCopy = useMemo(() => {
+    if (activeTab === "alphabet" && alphabetSubView === "flashcards") {
+      return {
+        icon: "🔤",
+        tag:
+          grade === 3
+            ? "2022 개정 [4영03-01] 알파벳 대·소문자를 식별하고 소리 익히기"
+            : "2022 개정 초등 4학년 · 알파벳 음가와 대표 단어 복습",
+        title: tGrade(
+          grade,
+          "A~Z 알파벳 카드 & 파닉스 소리",
+          "A–Z Alphabet Cards · 알파벳 & 파닉스 소리",
+          "A–Z Alphabet Flashcards & Sounds"
+        ),
+        subtitle: tGrade(
+          grade,
+          "카드를 눌러 A부터 Z까지 알파벳 이름과 파닉스 대표 단어 소리를 들어봐요!",
+          "Tap each card to review A–Z letter names and phonics sounds! 카드를 뒤집어 소리를 확인해요.",
+          "Tap any card to hear A–Z letter names and phonics sounds."
+        ),
+      };
+    }
+
+    if (activeTab === "alphabet" && alphabetSubView === "strokeOrder") {
+      return {
+        icon: "✏️",
+        tag:
+          grade === 3
+            ? "2022 개정 [4영04-01] 알파벳 대·소문자를 바른 획순으로 쓰기"
+            : "2022 개정 초등 4학년 · 4선 노트에 대·소문자 바르게 쓰기",
+        title: tGrade(
+          grade,
+          "A~Z 대·소문자 쓰는 순서 (획순)",
+          "A–Z Stroke Order · 대·소문자 획순 연습",
+          "A–Z Letter Stroke Order Guide"
+        ),
+        subtitle: tGrade(
+          grade,
+          "알파벳을 고르고 그림을 눌러 4선 노트 위에서 쓰는 순서와 방향을 따라 해봐요!",
+          "Pick a letter and tap the guide to watch each stroke! 4선 위에서 바른 획순을 연습해요.",
+          "Select any letter and tap the diagram to watch each stroke step by step."
+        ),
+      };
+    }
+
+    if (activeTab === "practice") {
+      return {
+        icon: "🧩",
+        tag: theme.curriculumStandardTag,
+        title: tGrade(
+          grade,
+          "3학년 블렌딩 & 소리 실습",
+          `Grade ${grade} Sound Lab · ${grade}학년 블렌딩 & 소리 실습`,
+          "6th Grade Word Parts Practice"
+        ),
+        subtitle: tGrade(
+          grade,
+          "소리 조각 타일을 차례대로 눌러 단어를 완성하고, 발음을 듣고 알맞은 파닉스 규칙을 찾아봐요!",
+          "Tap sound chunks in order to blend words, then listen and match the phonics pattern! 소리 조각 합치기와 패턴 퀴즈를 해봐요.",
+          "Tap word chunks in order to build words, then test your ear with the pattern quiz!"
+        ),
+      };
+    }
+
+    return {
+      icon: "🔤",
+      tag: theme.curriculumStandardTag,
+      title: tGrade(
+        grade,
+        theme.badgeTitleKo,
+        theme.badgeTitleBilingual,
+        theme.badgeTitleEn
+      ),
+      subtitle: tGrade(
+        grade,
+        theme.subtitleKo,
+        theme.subtitleBilingual,
+        theme.subtitleEn
+      ),
+    };
+  }, [activeTab, alphabetSubView, grade, theme]);
   const allGradeRules = useMemo(
     () => getPhonicsRulesForGrade(grade, "all"),
     [grade]
@@ -348,12 +430,18 @@ export default function PhonicsModule({
   };
 
   const speak = useCallback(
-    (text: string, id: string, e?: React.MouseEvent) => {
+    (
+      text: string,
+      id: string,
+      e?: React.MouseEvent,
+      extraOptions?: Partial<SpeakOptions>
+    ) => {
       e?.stopPropagation();
       setActiveSpeech(id);
       speakText(text, {
         gender: voiceGender,
         rate: 0.86,
+        ...extraOptions,
         onEnd: () => setActiveSpeech(null),
         onError: () => setActiveSpeech(null),
       });
@@ -378,16 +466,6 @@ export default function PhonicsModule({
     activePracticeRule?.examples[
       practiceWordIdx % Math.max(1, activePracticeRule.examples.length)
     ];
-
-  // Audio-First Scaffolding: Automatically play the target word when entering Practice Lab or switching words
-  useEffect(() => {
-    if (activeTab === "practice" && activePracticeExample) {
-      speakText(activePracticeExample.word, {
-        gender: voiceGender,
-        rate: 0.85,
-      });
-    }
-  }, [activeTab, activePracticeExample, voiceGender]);
 
   const handleTapChunk = (chunkText: string, idx: number) => {
     const cleanChunk = chunkText.replace(/_/g, "").replace(/·/g, "");
@@ -451,27 +529,17 @@ export default function PhonicsModule({
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-5">
           <div className="flex items-start sm:items-center gap-4">
             <div className="w-15 h-15 rounded-2xl bg-white/90 border-2 border-white flex items-center justify-center shadow-xs shrink-0 text-3xl">
-              🔤
+              {bannerCopy.icon}
             </div>
             <div className="space-y-1.5">
               <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-lg bg-white/85 border border-white text-xs sm:text-sm text-slate-700">
-                📘 {theme.curriculumStandardTag}
+                📘 {bannerCopy.tag}
               </span>
               <h2 className="text-2xl sm:text-3xl lg:text-4xl font-normal tracking-tight">
-                {tGrade(
-                  grade,
-                  theme.badgeTitleKo,
-                  theme.badgeTitleBilingual,
-                  theme.badgeTitleEn
-                )}
+                {bannerCopy.title}
               </h2>
               <p className="text-sm sm:text-base lg:text-lg opacity-90">
-                {tGrade(
-                  grade,
-                  theme.subtitleKo,
-                  theme.subtitleBilingual,
-                  theme.subtitleEn
-                )}
+                {bannerCopy.subtitle}
               </p>
             </div>
           </div>
@@ -601,7 +669,11 @@ export default function PhonicsModule({
                           onClick={() =>
                             speak(
                               rule.examples.map((e) => e.word).join(", "),
-                              `rule-${rule.id}`
+                              `rule-${rule.id}`,
+                              undefined,
+                              {
+                                sequenceWords: rule.examples.map((e) => e.word),
+                              }
                             )
                           }
                           className={`px-4 py-1.5 rounded-2xl border-2 cursor-pointer inline-flex items-center justify-center whitespace-nowrap transition-transform hover:scale-103 font-english ${theme.cardAccentBg}`}
@@ -629,7 +701,11 @@ export default function PhonicsModule({
                         onClick={() =>
                           speak(
                             rule.examples.map((e) => e.word).join(", "),
-                            `rule-${rule.id}`
+                            `rule-${rule.id}`,
+                            undefined,
+                            {
+                              sequenceWords: rule.examples.map((e) => e.word),
+                            }
                           )
                         }
                         className={`modu-tactile-btn h-10 px-3.5 rounded-xl border-2 flex items-center gap-1.5 text-xs sm:text-sm cursor-pointer shrink-0 whitespace-nowrap ${
@@ -1138,7 +1214,62 @@ export default function PhonicsModule({
           </div>
 
           {alphabetSubView === "flashcards" ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
+            <div className="space-y-4">
+              {filterType !== "all" && (() => {
+                const guide =
+                  filterType === "vowels"
+                    ? {
+                        boxClass:
+                          "bg-rose-50/90 border-2 border-rose-200 text-rose-950",
+                        chipClass:
+                          "bg-white/90 border border-rose-200 text-rose-800",
+                        heading: "💡 모음 (Vowel)이란? — A, E, I, O, U (5개)",
+                        body: tGrade(
+                          grade,
+                          "한글의 'ㅏ, ㅔ, ㅣ, ㅗ, ㅓ'처럼 입을 열고 시원하게 소리를 내는 글자예요! 영어 단어에도 한글처럼 모음이 꼭 들어가서 단어를 만들어요.",
+                          "한글의 'ㅏ, ㅔ, ㅣ, ㅗ, ㅓ'처럼 입을 열어 소리 내는 5개 글자(A, E, I, O, U)예요! Like Korean vowels, English words need a vowel to make a sound.",
+                          "Vowels (A, E, I, O, U) are open sounds like Korean ㅏ, ㅔ, ㅣ, ㅗ, ㅓ that every English word needs."
+                        ),
+                        example: "예: b(ㅂ) + a(ㅐ) + g(ㄱ) → bag",
+                      }
+                    : {
+                        boxClass:
+                          "bg-indigo-50/80 border-2 border-indigo-200 text-indigo-950",
+                        chipClass:
+                          "bg-white/90 border border-indigo-200 text-indigo-800",
+                        heading:
+                          "💡 자음 (Consonant)이란? — 모음 5개를 뺀 나머지 21개",
+                        body: tGrade(
+                          grade,
+                          "한글의 'ㄱ, ㄴ, ㄷ, ㅁ, ㅂ, ㅅ'처럼 입술이나 혀를 써서 내는 글자예요! 모음(A, E, I, O, U)과 만나야 단어 소리가 완성돼요.",
+                          "한글의 'ㄱ, ㄴ, ㄷ, ㅁ, ㅂ, ㅅ'처럼 모음(A, E, I, O, U)과 합쳐져 단어를 만드는 21개 글자예요! Consonants team up with vowels to build words.",
+                          "Consonants are the other 21 letters—like Korean ㄱ, ㄴ, ㄷ, ㅁ, ㅂ—that combine with vowels to form words."
+                        ),
+                        example: "예: c(ㅋ) + a(ㅐ) + t(ㅌ) → cat",
+                      };
+
+                return (
+                  <div
+                    className={`rounded-2xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${guide.boxClass}`}
+                  >
+                    <div className="space-y-1">
+                      <div className="text-sm sm:text-base font-bold break-keep">
+                        {guide.heading}
+                      </div>
+                      <p className="text-xs sm:text-sm opacity-90 leading-relaxed break-keep">
+                        {guide.body}
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap self-start sm:self-center ${guide.chipClass}`}
+                    >
+                      {guide.example}
+                    </span>
+                  </div>
+                );
+              })()}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
               {filteredAlphabet.map((letter) => {
                 const data = alphabetData[letter];
                 const isFlipped = !!flippedCards[letter];
@@ -1202,7 +1333,12 @@ export default function PhonicsModule({
                           </button>
 
                           <button
-                            onClick={(e) => speak(lower, `letter-${letter}`, e)}
+                            onClick={(e) =>
+                              speak(lower, `letter-${letter}`, e, {
+                                phonicsKind: "letter",
+                                phonicsSlug: lower,
+                              })
+                            }
                             className={`w-11 h-11 rounded-xl flex items-center justify-center transition-all cursor-pointer ${
                               isSpeakingFront
                                 ? "bg-amber-500 text-white shadow-md ring-4 ring-amber-200 scale-105"
@@ -1271,7 +1407,10 @@ export default function PhonicsModule({
 
                           <button
                             onClick={(e) =>
-                              speak(data.chantTts, `phonics-${letter}`, e)
+                              speak(data.chantTts, `phonics-${letter}`, e, {
+                                phonicsKind: "chant",
+                                phonicsSlug: lower,
+                              })
                             }
                             className={`w-11 h-11 rounded-xl flex items-center justify-center transition-all cursor-pointer ${
                               isSpeakingBack
@@ -1290,6 +1429,7 @@ export default function PhonicsModule({
                   </div>
                 );
               })}
+              </div>
             </div>
           ) : (
             <div className="space-y-6 animate-fadeIn">
@@ -1314,7 +1454,10 @@ export default function PhonicsModule({
                         key={lt}
                         onClick={() => {
                           setSelectedStrokeLetter(lt);
-                          speak(lt.toLowerCase(), `stroke-nav-${lt}`);
+                          speak(lt.toLowerCase(), `stroke-nav-${lt}`, undefined, {
+                            phonicsKind: "letter",
+                            phonicsSlug: lt.toLowerCase(),
+                          });
                         }}
                         className={`py-2 px-1 rounded-xl font-black text-xs sm:text-sm transition-all border flex items-baseline justify-center gap-0.5 cursor-pointer ${
                           isSelected
@@ -1364,7 +1507,12 @@ export default function PhonicsModule({
                       onClick={() =>
                         speak(
                           selectedStrokeLetter.toLowerCase(),
-                          `stroke-speak-${selectedStrokeLetter}`
+                          `stroke-speak-${selectedStrokeLetter}`,
+                          undefined,
+                          {
+                            phonicsKind: "letter",
+                            phonicsSlug: selectedStrokeLetter.toLowerCase(),
+                          }
                         )
                       }
                       className="px-3.5 py-2 rounded-xl bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-black flex items-center gap-1.5 shadow-2xs cursor-pointer"

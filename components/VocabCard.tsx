@@ -12,6 +12,7 @@ interface Props {
   onToggleStar: (id: string) => void;
   voiceGender?: VoiceGender;
   forceFlipped?: boolean;
+  cardHeight?: string;
   // Optional Word Collections integration
   collections?: WordCollection[];
   onToggleWordInCollection?: (collectionId: string, wordId: string) => void;
@@ -24,12 +25,14 @@ export default function VocabCard({
   onToggleStar,
   voiceGender = "female",
   forceFlipped = false,
+  cardHeight = "22rem",
   collections,
   onToggleWordInCollection,
   onCreateCollectionWithWord,
 }: Props) {
   const [isFlipped, setIsFlipped] = useState<boolean>(forceFlipped);
   const [speaking, setSpeaking] = useState<boolean>(false);
+  const [speakingExample, setSpeakingExample] = useState<boolean>(false);
   const [starAnimating, setStarAnimating] = useState<boolean>(false);
   const [showExample, setShowExample] = useState<boolean>(false);
   const [imgError, setImgError] = useState<boolean>(false);
@@ -66,6 +69,7 @@ export default function VocabCard({
     (e: React.MouseEvent) => {
       e.stopPropagation();
       setSpeaking(true);
+      setSpeakingExample(false);
       speakText(targetWord, {
         gender: voiceGender,
         rate: 0.85,
@@ -74,6 +78,24 @@ export default function VocabCard({
       });
     },
     [targetWord, voiceGender]
+  );
+
+  const speakExample = useCallback(
+    (e: React.MouseEvent) => {
+      e.stopPropagation();
+      if (!word.exampleSentence?.trim()) return;
+      setSpeakingExample(true);
+      setSpeaking(false);
+      speakText(word.exampleSentence, {
+        gender: voiceGender,
+        rate: 0.85,
+        isExample: true,
+        wordSlug: targetWord,
+        onEnd: () => setSpeakingExample(false),
+        onError: () => setSpeakingExample(false),
+      });
+    },
+    [word.exampleSentence, targetWord, voiceGender]
   );
 
   const handleStar = useCallback(
@@ -108,7 +130,7 @@ export default function VocabCard({
       className={`flip-card h-88 cursor-pointer select-none group ${
         isFlipped ? "flipped" : ""
       }`}
-      style={{ height: "22rem", width: "100%", position: "relative" }}
+      style={{ height: cardHeight, width: "100%", position: "relative" }}
       onClick={() => {
         if (!showCollectionPicker) {
           setIsFlipped((prev) => !prev);
@@ -344,19 +366,37 @@ export default function VocabCard({
             )}
 
             {showExample && word.exampleSentence && (
-              <div className="w-full bg-white/15 backdrop-blur-sm rounded-2xl px-4 py-3 text-left border border-white/20 space-y-1 animate-fadeIn">
-                <p
-                  className="text-white text-sm sm:text-base font-semibold leading-snug font-english break-words"
-                  style={{ fontFamily: "'Fredoka', sans-serif" }}
+              <div className="w-full bg-white/15 backdrop-blur-sm rounded-2xl px-4 py-3 text-left border border-white/20 flex items-center justify-between gap-2.5 animate-fadeIn">
+                <div className="min-w-0 space-y-1">
+                  <p
+                    className="text-white text-sm sm:text-base font-semibold leading-snug font-english break-words"
+                    style={{ fontFamily: "'Fredoka', sans-serif" }}
+                  >
+                    &ldquo;{word.exampleSentence}&rdquo;
+                  </p>
+                  <p
+                    className="text-white/95 text-sm sm:text-base leading-snug break-keep font-korean"
+                    style={{ fontFamily: "'Poor Story', sans-serif" }}
+                  >
+                    {word.exampleKorean}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={speakExample}
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-all cursor-pointer ${
+                    speakingExample
+                      ? "bg-white text-blue-600 shadow-md ring-2 ring-white/40 scale-105"
+                      : "bg-white/20 text-white hover:bg-white hover:text-indigo-700"
+                  }`}
+                  title="예문 듣기"
+                  aria-label="예문 듣기"
                 >
-                  &ldquo;{word.exampleSentence}&rdquo;
-                </p>
-                <p
-                  className="text-white/95 text-sm sm:text-base leading-snug break-keep font-korean"
-                  style={{ fontFamily: "'Poor Story', sans-serif" }}
-                >
-                  {word.exampleKorean}
-                </p>
+                  <Volume2
+                    size={17}
+                    className={speakingExample ? "animate-bounce" : ""}
+                  />
+                </button>
               </div>
             )}
           </div>

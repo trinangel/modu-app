@@ -4,6 +4,8 @@ import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import {
   Gamepad2,
   ChevronLeft,
+  ChevronDown,
+  ChevronUp,
   Volume2,
   VolumeX,
   Check,
@@ -191,6 +193,19 @@ export default function MatchingGameModule({
   // Local device scoreboard state
   const [scoreRecords, setScoreRecords] = useState<ScoreRecord[]>([]);
   const [isNewHighScore, setIsNewHighScore] = useState<boolean>(false);
+  const [isDeckPickerOpen, setIsDeckPickerOpen] = useState<boolean>(true);
+  const [showRecordsModal, setShowRecordsModal] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!showRecordsModal) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setShowRecordsModal(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [showRecordsModal]);
 
   // Load scoreboard on mount and whenever returning to the selection screen;
   // automatically record scores when a round reaches the summary screen.
@@ -334,6 +349,23 @@ export default function MatchingGameModule({
       setStage("playing");
     },
     [selectedSource, gameMode, collections, buildQuizOptions]
+  );
+
+  const handleSelectDeckSource = useCallback((source: GameWordSource) => {
+    setSelectedSource(source);
+    setIsDeckPickerOpen(false);
+  }, []);
+
+  const handleLaunchGame = useCallback(
+    (mode: GameMode) => {
+      setGameMode(mode);
+      if (sourcePool.length < 2) {
+        setIsDeckPickerOpen(true);
+        return;
+      }
+      startNewRound(selectedSource, mode);
+    },
+    [sourcePool.length, selectedSource, startNewRound]
   );
 
   // Handle Pair Matching Evaluation
@@ -604,431 +636,452 @@ export default function MatchingGameModule({
   // STAGE 1: DECK & MODE SELECTION SCREEN
   // ─────────────────────────────────────────────────────────────
   if (stage === "select") {
+    const gameCards: {
+      mode: GameMode;
+      emoji: string;
+      title: string;
+      desc: string;
+      iconBg: string;
+      activeCard: string;
+      idleCard: string;
+    }[] = [
+      {
+        mode: "pairs",
+        emoji: "🔗",
+        title: ui.gamePage.modes.pairsTitle,
+        desc: ui.gamePage.modes.pairsDesc,
+        iconBg: "bg-emerald-500",
+        activeCard: "bg-emerald-50/90 border-emerald-500 ring-2 ring-emerald-200",
+        idleCard: "bg-slate-50/70 border-slate-200 hover:bg-emerald-50/40 hover:border-emerald-300",
+      },
+      {
+        mode: "quiz",
+        emoji: "🎯",
+        title: ui.gamePage.modes.quizTitle,
+        desc: ui.gamePage.modes.quizDesc,
+        iconBg: "bg-indigo-500",
+        activeCard: "bg-indigo-50/90 border-indigo-500 ring-2 ring-indigo-200",
+        idleCard: "bg-slate-50/70 border-slate-200 hover:bg-indigo-50/40 hover:border-indigo-300",
+      },
+      {
+        mode: "maze",
+        emoji: "🐥",
+        title: ui.gamePage.modes.mazeTitle,
+        desc: ui.gamePage.modes.mazeDesc,
+        iconBg: "bg-amber-500",
+        activeCard: "bg-amber-50/90 border-amber-500 ring-2 ring-amber-200",
+        idleCard: "bg-slate-50/70 border-slate-200 hover:bg-amber-50/40 hover:border-amber-300",
+      },
+      {
+        mode: "snake",
+        emoji: "🐛",
+        title: ui.gamePage.modes.snakeTitle,
+        desc: ui.gamePage.modes.snakeDesc,
+        iconBg: "bg-lime-500",
+        activeCard: "bg-lime-50/90 border-lime-500 ring-2 ring-lime-200",
+        idleCard: "bg-slate-50/70 border-slate-200 hover:bg-lime-50/40 hover:border-lime-300",
+      },
+    ];
+
     return (
-      <div className="animate-bounce-in space-y-6">
-        {/* Hero Banner */}
-        <div className="rounded-3xl bg-gradient-to-r from-emerald-500 via-teal-500 to-sky-500 p-6 sm:p-8 text-white shadow-lg shadow-teal-500/15 relative overflow-hidden">
-          <div className="absolute -top-12 -right-12 w-48 h-48 bg-white/15 rounded-full blur-2xl pointer-events-none" />
-          <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <h1 className="text-2xl sm:text-3xl font-normal tracking-tight">
-                {ui.gamePage.bannerTitle}
-              </h1>
-              <p className="text-xs sm:text-sm text-emerald-50">
-                {ui.gamePage.bannerSub}
-              </p>
+      <div className="animate-bounce-in space-y-5">
+        {/* Top-Right Achievement Records Link (no white backdrop) */}
+        <div className="flex items-center justify-end">
+          <button
+            type="button"
+            onClick={() => setShowRecordsModal(true)}
+            className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-sm font-bold text-amber-900/85 hover:text-amber-950 hover:bg-amber-200/40 transition-colors cursor-pointer"
+          >
+            <Trophy size={16} className="text-amber-600 shrink-0" />
+            <span>
+              {tGrade(
+                grade,
+                "내 게임 기록 보기",
+                "Game Records · 게임 기록 보기",
+                "View Game Records"
+              )}
+            </span>
+            {scoreRecords.length > 0 && (
+              <span className="px-1.5 py-0.5 rounded-md bg-amber-300/60 text-amber-950 text-xs">
+                {scoreRecords.length}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {/* 1. Collapsible Word Deck / Collection Selector (Step 1) */}
+        <div
+          className={`bg-white rounded-3xl border border-amber-200/80 shadow-xs transition-all ${
+            isDeckPickerOpen ? "p-6 sm:p-8 space-y-6" : "px-6 py-4 sm:px-8"
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => setIsDeckPickerOpen((v) => !v)}
+            aria-expanded={isDeckPickerOpen}
+            className="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-left cursor-pointer group"
+          >
+            <h2 className="text-base sm:text-lg font-normal text-slate-800 flex items-center gap-2">
+              <span>1️⃣</span>
+              <span>{ui.gamePage.step1Title}</span>
+            </h2>
+
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+              <span className="text-xs font-black bg-emerald-50 text-emerald-900 border border-emerald-200 px-3 py-1.5 rounded-xl">
+                {ui.gamePage.currentDeckBadge(activeDeckLabel, sourcePool.length)}
+              </span>
+              <span className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1.5 rounded-xl bg-amber-50 group-hover:bg-amber-100 text-amber-900 border border-amber-200 transition-colors">
+                <span>
+                  {tGrade(
+                    grade,
+                    isDeckPickerOpen ? "접기" : "변경",
+                    isDeckPickerOpen ? "Hide · 접기" : "Change · 변경",
+                    isDeckPickerOpen ? "Hide" : "Change"
+                  )}
+                </span>
+                {isDeckPickerOpen ? (
+                  <ChevronUp size={15} />
+                ) : (
+                  <ChevronDown size={15} />
+                )}
+              </span>
             </div>
+          </button>
 
-            <button
-              onClick={() => startNewRound()}
-              disabled={sourcePool.length < 2}
-              className="px-6 py-3.5 rounded-2xl bg-white text-teal-900 hover:bg-amber-50 disabled:opacity-50 font-black text-sm sm:text-base shadow-md flex items-center gap-2 transition-all hover:scale-102 cursor-pointer self-start md:self-center shrink-0"
-            >
-              <Play size={18} fill="currentColor" />
-              <span>{ui.gamePage.startBtn(sourcePool.length)}</span>
-            </button>
-          </div>
+          {isDeckPickerOpen && (
+            <div className="space-y-6 pt-4 border-t border-amber-100">
+              {/* Section A: Saved Custom Word Collections */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-black text-amber-950 flex items-center gap-1.5">
+                    <span>📁</span> {ui.gamePage.customDecksHeading}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setView("myset")}
+                    className="text-xs font-bold text-amber-700 hover:text-amber-900 underline cursor-pointer"
+                  >
+                    {ui.gamePage.createDeckLink}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+                  {collections.map((col) => {
+                    const isSelected =
+                      selectedSource.type === "collection" &&
+                      selectedSource.collectionId === col.id;
+                    const hasEnoughWords = col.wordIds.length >= 2;
+
+                    return (
+                      <button
+                        key={col.id}
+                        type="button"
+                        onClick={() => {
+                          if (hasEnoughWords) {
+                            handleSelectDeckSource({
+                              type: "collection",
+                              collectionId: col.id,
+                            });
+                          } else {
+                            setView("myset");
+                          }
+                        }}
+                        className={`p-3.5 rounded-2xl border-2 text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
+                          isSelected
+                            ? "bg-amber-50 border-amber-500 ring-2 ring-amber-200 shadow-xs"
+                            : hasEnoughWords
+                            ? "bg-white border-slate-200 hover:border-amber-300 hover:bg-amber-50/40"
+                            : "bg-slate-50/70 border-dashed border-slate-200 opacity-80 hover:opacity-100"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-10 h-10 rounded-xl bg-amber-100/80 flex items-center justify-center text-xl shrink-0">
+                            {col.emoji}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-sm font-black text-slate-800 truncate">
+                              {col.name}
+                            </div>
+                            <div className="text-[11px] font-bold text-slate-500">
+                              {hasEnoughWords
+                                ? `${col.wordIds.length}단어 준비됨`
+                                : `${col.wordIds.length}단어 (2개 이상 필요)`}
+                            </div>
+                          </div>
+                        </div>
+                        <span
+                          className={`px-2 py-1 rounded-lg text-[11px] font-black shrink-0 ${
+                            isSelected
+                              ? "bg-amber-500 text-white"
+                              : hasEnoughWords
+                              ? "bg-amber-100 text-amber-900"
+                              : "bg-slate-200 text-slate-600"
+                          }`}
+                        >
+                          {hasEnoughWords ? `${col.wordIds.length}` : "+추가"}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Section B: Full Curriculum Dataset & Categories */}
+              <div className="space-y-2.5 pt-2 border-t border-amber-100">
+                <span className="text-xs font-black text-indigo-950 flex items-center gap-1.5">
+                  <span>📚</span> {ui.gamePage.curriculumDecksHeading(grade)}
+                </span>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5">
+                  {/* Full Grade Dataset Card */}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleSelectDeckSource({
+                        type: "category",
+                        grade: 3,
+                        category: "All",
+                      })
+                    }
+                    className={`p-3 rounded-xl border-2 text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
+                      selectedSource.type === "category" &&
+                      selectedSource.grade === 3 &&
+                      selectedSource.category === "All"
+                        ? "bg-indigo-50 border-indigo-500 text-indigo-950 font-black ring-2 ring-indigo-200"
+                        : "bg-white border-slate-200 text-slate-700 hover:border-indigo-300"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 truncate text-xs sm:text-sm font-bold">
+                      <span>🌈</span>
+                      <span className="truncate">{ui.gamePage.allGradeDeckLabel(grade)}</span>
+                    </span>
+                    <span className="text-[11px] font-black px-1.5 py-0.5 rounded-md bg-indigo-100 text-indigo-800">
+                      {GRADE3_WORDS.length}
+                    </span>
+                  </button>
+
+                  {GRADE3_CATEGORIES.map((cat) => {
+                    const count = GRADE3_WORDS.filter(
+                      (w) => w.category === cat.key
+                    ).length;
+                    const isSelected =
+                      selectedSource.type === "category" &&
+                      selectedSource.category === cat.key;
+                    return (
+                      <button
+                        key={cat.key}
+                        type="button"
+                        onClick={() =>
+                          handleSelectDeckSource({
+                            type: "category",
+                            grade: 3,
+                            category: cat.key,
+                          })
+                        }
+                        className={`p-3 rounded-xl border-2 text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
+                          isSelected
+                            ? "bg-indigo-50 border-indigo-500 text-indigo-950 font-black ring-2 ring-indigo-200"
+                            : "bg-white border-slate-200 text-slate-700 hover:border-indigo-300"
+                        }`}
+                      >
+                        <span className="flex items-center gap-1.5 truncate text-xs sm:text-sm font-bold">
+                          <span>{cat.emoji}</span>
+                          <span className="truncate">{cat.key}</span>
+                        </span>
+                        <span className="text-[11px] font-black px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600">
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
-        {/* 1. Game Mode Selector (Pair Matching vs 4-Choice Quiz vs Maze vs Snake) */}
+        {/* 2. Instant-Launch Game Mode Selector (Step 2) */}
         <div className="bg-white p-6 sm:p-8 rounded-3xl border border-amber-200/80 shadow-xs space-y-4">
-          <h2 className="text-base sm:text-lg font-normal text-slate-800 flex items-center gap-2">
-            <span>1️⃣</span>
-            <span>{ui.gamePage.step1Title}</span>
-          </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <button
-              type="button"
-              onClick={() => setGameMode("pairs")}
-              className={`p-5 rounded-2xl border-2 text-left transition-all flex items-center gap-3.5 cursor-pointer ${
-                gameMode === "pairs"
-                  ? "bg-emerald-50/90 border-emerald-500 ring-2 ring-emerald-200"
-                  : "bg-slate-50/70 border-slate-200 hover:bg-emerald-50/40"
-              }`}
-            >
-              <div className="w-12 h-12 rounded-xl bg-emerald-500 text-white flex items-center justify-center text-2xl shrink-0">
-                🔗
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm sm:text-base font-normal text-slate-800 truncate">
-                    {ui.gamePage.modes.pairsTitle}
-                  </span>
-                  {getBestScoreForMode(scoreRecords, "pairs") > 0 && (
-                    <span className="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 border border-amber-300 text-[11px] whitespace-nowrap">
-                      🏆 {getBestScoreForMode(scoreRecords, "pairs")}점
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  {ui.gamePage.modes.pairsDesc}
-                </p>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setGameMode("quiz")}
-              className={`p-5 rounded-2xl border-2 text-left transition-all flex items-center gap-3.5 cursor-pointer ${
-                gameMode === "quiz"
-                  ? "bg-indigo-50/90 border-indigo-500 ring-2 ring-indigo-200"
-                  : "bg-slate-50/70 border-slate-200 hover:bg-indigo-50/40"
-              }`}
-            >
-              <div className="w-12 h-12 rounded-xl bg-indigo-500 text-white flex items-center justify-center text-2xl shrink-0">
-                🎯
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm sm:text-base font-normal text-slate-800 truncate">
-                    {ui.gamePage.modes.quizTitle}
-                  </span>
-                  {getBestScoreForMode(scoreRecords, "quiz") > 0 && (
-                    <span className="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 border border-amber-300 text-[11px] whitespace-nowrap">
-                      🏆 {getBestScoreForMode(scoreRecords, "quiz")}점
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  {ui.gamePage.modes.quizDesc}
-                </p>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setGameMode("maze")}
-              className={`p-5 rounded-2xl border-2 text-left transition-all flex items-center gap-3.5 cursor-pointer ${
-                gameMode === "maze"
-                  ? "bg-amber-50/90 border-amber-500 ring-2 ring-amber-200"
-                  : "bg-slate-50/70 border-slate-200 hover:bg-amber-50/40"
-              }`}
-            >
-              <div className="w-12 h-12 rounded-xl bg-amber-500 text-white flex items-center justify-center text-2xl shrink-0">
-                🐥
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm sm:text-base font-normal text-slate-800 truncate">
-                    {ui.gamePage.modes.mazeTitle}
-                  </span>
-                  {getBestScoreForMode(scoreRecords, "maze") > 0 && (
-                    <span className="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 border border-amber-300 text-[11px] whitespace-nowrap">
-                      🏆 {getBestScoreForMode(scoreRecords, "maze")}점
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  {ui.gamePage.modes.mazeDesc}
-                </p>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setGameMode("snake")}
-              className={`p-5 rounded-2xl border-2 text-left transition-all flex items-center gap-3.5 cursor-pointer ${
-                gameMode === "snake"
-                  ? "bg-lime-50/90 border-lime-500 ring-2 ring-lime-200"
-                  : "bg-slate-50/70 border-slate-200 hover:bg-lime-50/40"
-              }`}
-            >
-              <div className="w-12 h-12 rounded-xl bg-lime-500 text-white flex items-center justify-center text-2xl shrink-0">
-                🐛
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm sm:text-base font-normal text-slate-800 truncate">
-                    {ui.gamePage.modes.snakeTitle}
-                  </span>
-                  {getBestScoreForMode(scoreRecords, "snake") > 0 && (
-                    <span className="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 border border-amber-300 text-[11px] whitespace-nowrap">
-                      🏆 {getBestScoreForMode(scoreRecords, "snake")}점
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  {ui.gamePage.modes.snakeDesc}
-                </p>
-              </div>
-            </button>
-          </div>
-        </div>
-
-        {/* 2. Deck / Collection Selector */}
-        <div className="bg-white p-6 sm:p-8 rounded-3xl border border-amber-200/80 shadow-xs space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <h2 className="text-base sm:text-lg font-normal text-slate-800 flex items-center gap-2">
               <span>2️⃣</span>
               <span>{ui.gamePage.step2Title}</span>
             </h2>
-            <span className="text-xs font-black bg-emerald-50 text-emerald-900 border border-emerald-200 px-3 py-1.5 rounded-xl self-start sm:self-auto">
-              {ui.gamePage.currentDeckBadge(activeDeckLabel, sourcePool.length)}
-            </span>
-          </div>
-
-          {/* Section A: Saved Custom Word Collections */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-black text-amber-950 flex items-center gap-1.5">
-                <span>📁</span> {ui.gamePage.customDecksHeading}
-              </span>
-              <button
-                onClick={() => setView("myset")}
-                className="text-xs font-bold text-amber-700 hover:text-amber-900 underline cursor-pointer"
-              >
-                {ui.gamePage.createDeckLink}
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-              {collections.map((col) => {
-                const isSelected =
-                  selectedSource.type === "collection" &&
-                  selectedSource.collectionId === col.id;
-                const hasEnoughWords = col.wordIds.length >= 2;
-
-                return (
-                  <button
-                    key={col.id}
-                    type="button"
-                    onClick={() => {
-                      if (hasEnoughWords) {
-                        setSelectedSource({
-                          type: "collection",
-                          collectionId: col.id,
-                        });
-                      } else {
-                        setView("myset");
-                      }
-                    }}
-                    className={`p-3.5 rounded-2xl border-2 text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
-                      isSelected
-                        ? "bg-amber-50 border-amber-500 ring-2 ring-amber-200 shadow-xs"
-                        : hasEnoughWords
-                        ? "bg-white border-slate-200 hover:border-amber-300 hover:bg-amber-50/40"
-                        : "bg-slate-50/70 border-dashed border-slate-200 opacity-80 hover:opacity-100"
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="w-10 h-10 rounded-xl bg-amber-100/80 flex items-center justify-center text-xl shrink-0">
-                        {col.emoji}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-sm font-black text-slate-800 truncate">
-                          {col.name}
-                        </div>
-                        <div className="text-[11px] font-bold text-slate-500">
-                          {hasEnoughWords
-                            ? `${col.wordIds.length}단어 준비됨`
-                            : `${col.wordIds.length}단어 (2개 이상 필요)`}
-                        </div>
-                      </div>
-                    </div>
-                    <span
-                      className={`px-2 py-1 rounded-lg text-[11px] font-black shrink-0 ${
-                        isSelected
-                          ? "bg-amber-500 text-white"
-                          : hasEnoughWords
-                          ? "bg-amber-100 text-amber-900"
-                          : "bg-slate-200 text-slate-600"
-                      }`}
-                    >
-                      {hasEnoughWords ? `${col.wordIds.length}` : "+추가"}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Section B: Full Curriculum Dataset & Categories */}
-          <div className="space-y-2.5 pt-2 border-t border-amber-100">
-            <span className="text-xs font-black text-indigo-950 flex items-center gap-1.5">
-              <span>📚</span> {ui.gamePage.curriculumDecksHeading(grade)}
-            </span>
-
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5">
-              {/* Full Grade Dataset Card */}
-              <button
-                type="button"
-                onClick={() =>
-                  setSelectedSource({
-                    type: "category",
-                    grade: 3,
-                    category: "All",
-                  })
-                }
-                className={`p-3 rounded-xl border-2 text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
-                  selectedSource.type === "category" &&
-                  selectedSource.grade === 3 &&
-                  selectedSource.category === "All"
-                    ? "bg-indigo-50 border-indigo-500 text-indigo-950 font-black ring-2 ring-indigo-200"
-                    : "bg-white border-slate-200 text-slate-700 hover:border-indigo-300"
-                }`}
-              >
-                <span className="flex items-center gap-2 truncate text-xs sm:text-sm font-bold">
-                  <span>🌈</span>
-                  <span className="truncate">{ui.gamePage.allGradeDeckLabel(grade)}</span>
-                </span>
-                <span className="text-[11px] font-black px-1.5 py-0.5 rounded-md bg-indigo-100 text-indigo-800">
-                  {GRADE3_WORDS.length}
-                </span>
-              </button>
-
-              {GRADE3_CATEGORIES.map((cat) => {
-                const count = GRADE3_WORDS.filter(
-                  (w) => w.category === cat.key
-                ).length;
-                const isSelected =
-                  selectedSource.type === "category" &&
-                  selectedSource.category === cat.key;
-                return (
-                  <button
-                    key={cat.key}
-                    type="button"
-                    onClick={() =>
-                      setSelectedSource({
-                        type: "category",
-                        grade: 3,
-                        category: cat.key,
-                      })
-                    }
-                    className={`p-3 rounded-xl border-2 text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
-                      isSelected
-                        ? "bg-indigo-50 border-indigo-500 text-indigo-950 font-black ring-2 ring-indigo-200"
-                        : "bg-white border-slate-200 text-slate-700 hover:border-indigo-300"
-                    }`}
-                  >
-                    <span className="flex items-center gap-1.5 truncate text-xs sm:text-sm font-bold">
-                      <span>{cat.emoji}</span>
-                      <span className="truncate">{cat.key}</span>
-                    </span>
-                    <span className="text-[11px] font-black px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600">
-                      {count}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Start Game Bottom CTA */}
-          <div className="pt-2 flex justify-end">
-            <button
-              onClick={() => startNewRound()}
-              disabled={sourcePool.length < 2}
-              className="w-full sm:w-auto px-8 py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 disabled:opacity-40 text-white font-black text-sm sm:text-base shadow-md flex items-center justify-center gap-2 transition-all cursor-pointer"
-            >
-              <Play size={18} fill="white" />
-              <span>
-                {activeDeckLabel}로 게임 시작하기!
-              </span>
-            </button>
-          </div>
-        </div>
-
-        {/* 3. Local Device Scoreboard (My Highest Scores & History) */}
-        <div className="bg-white p-6 sm:p-8 rounded-3xl border border-amber-200/80 shadow-xs space-y-4">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <h2 className="text-base sm:text-lg font-normal text-slate-800 flex items-center gap-2">
-              <span>🏆</span>
-              <span>
-                {tGrade(
-                  grade,
-                  "내 기기 최고 점수 & 기록장 (자동 저장)",
-                  "My Device Scoreboard · 내 기기 최고 점수 기록장",
-                  "My Device Scoreboard & High Score History"
-                )}
-              </span>
-            </h2>
-            {scoreRecords.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setScoreRecords(clearScoreboardForMode())}
-                className="text-xs text-rose-600 hover:text-rose-700 inline-flex items-center gap-1 cursor-pointer"
-              >
-                <Trash2 size={13} />
-                <span>
-                  {tGrade(grade, "전체 기록 초기화", "Reset Scores", "Reset All")}
-                </span>
-              </button>
-            )}
-          </div>
-
-          {scoreRecords.length === 0 ? (
-            <div className="rounded-2xl border-2 border-dashed border-amber-200/80 bg-amber-50/40 p-5 text-center text-xs sm:text-sm text-slate-600">
+            <span className="text-xs font-bold text-slate-500">
               {tGrade(
                 grade,
-                "아직 저장된 점수 기록이 없어요! 게임을 플레이하면 내 기기에 최고 점수와 기록이 자동으로 저장돼요 🌟",
-                "No saved scores on this device yet! Play any game to start building your personal scoreboard 🌟",
-                "No scores saved on this device yet! Complete any game round to record your personal high scores 🌟"
+                "게임을 누르면 바로 시작해요!",
+                "Tap a game to play! · 클릭하면 바로 시작",
+                "Click any game to start playing!"
+              )}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {gameCards.map((card) => {
+              const bestScore = getBestScoreForMode(scoreRecords, card.mode);
+              return (
+                <button
+                  key={card.mode}
+                  type="button"
+                  onClick={() => handleLaunchGame(card.mode)}
+                  className={`p-5 rounded-2xl border-2 text-left transition-all hover:-translate-y-0.5 hover:shadow-md active:scale-98 flex items-center gap-3.5 cursor-pointer ${
+                    gameMode === card.mode ? card.activeCard : card.idleCard
+                  }`}
+                >
+                  <div
+                    className={`w-12 h-12 rounded-xl ${card.iconBg} text-white flex items-center justify-center text-2xl shrink-0`}
+                  >
+                    {card.emoji}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm sm:text-base font-normal text-slate-800 truncate">
+                        {card.title}
+                      </span>
+                      {bestScore > 0 && (
+                        <span className="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 border border-amber-300 text-[11px] whitespace-nowrap">
+                          🏆 {bestScore}점
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-500 mt-0.5">{card.desc}</p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Achievement Records Modal (Opened from top-right button) */}
+        {showRecordsModal && (
+          <div
+            onClick={() => setShowRecordsModal(false)}
+            className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="game-records-modal-title"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white rounded-3xl border-2 border-amber-200 max-w-4xl w-full max-h-[85vh] overflow-y-auto p-6 sm:p-8 shadow-2xl space-y-5"
+            >
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <h2
+                  id="game-records-modal-title"
+                  className="text-base sm:text-xl font-normal text-slate-800 flex items-center gap-2"
+                >
+                  <span>🏆</span>
+                  <span>
+                    {tGrade(
+                      grade,
+                      "내 기기 최고 점수 & 기록장 (자동 저장)",
+                      "My Device Scoreboard · 내 기기 최고 점수 기록장",
+                      "My Device Scoreboard & High Score History"
+                    )}
+                  </span>
+                </h2>
+
+                <div className="flex items-center gap-3">
+                  {scoreRecords.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setScoreRecords(clearScoreboardForMode())}
+                      className="text-xs text-rose-600 hover:text-rose-700 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 size={13} />
+                      <span>
+                        {tGrade(grade, "전체 기록 초기화", "Reset Scores", "Reset All")}
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setShowRecordsModal(false)}
+                    className="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center cursor-pointer transition-colors"
+                    aria-label="Close"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+              </div>
+
+              {scoreRecords.length === 0 ? (
+                <div className="rounded-2xl border-2 border-dashed border-amber-200/80 bg-amber-50/40 p-6 text-center text-xs sm:text-sm text-slate-600">
+                  {tGrade(
+                    grade,
+                    "아직 저장된 점수 기록이 없어요! 게임을 플레이하면 내 기기에 최고 점수와 기록이 자동으로 저장돼요 🌟",
+                    "No saved scores on this device yet! Play any game to start building your personal scoreboard 🌟",
+                    "No scores saved on this device yet! Complete any game round to record your personal high scores 🌟"
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                  {(
+                    [
+                      { mode: "snake" as const, emoji: "🐛", label: "단어 뱀 게임 · Word Snake" },
+                      { mode: "quiz" as const, emoji: "🎯", label: "4지선다 퀴즈 · Quiz Show" },
+                      { mode: "maze" as const, emoji: "🐥", label: "미로 추격전 · Maze Chase" },
+                      { mode: "pairs" as const, emoji: "🔗", label: "단어 짝맞추기 · Pair Match" },
+                    ]
+                  ).map(({ mode, emoji, label }) => {
+                    const topList = getTopScoresForMode(scoreRecords, mode, 3);
+                    const best = topList[0]?.score ?? 0;
+                    return (
+                      <div
+                        key={mode}
+                        className="rounded-2xl border-2 border-amber-100 bg-amber-50/35 p-3.5 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2 border-b border-amber-100 pb-2">
+                          <span className="text-xs sm:text-sm text-slate-800 flex items-center gap-1.5 truncate">
+                            <span>{emoji}</span>
+                            <span className="truncate">{label}</span>
+                          </span>
+                          <span className="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 border border-amber-300 text-xs whitespace-nowrap">
+                            🏆 {best}점
+                          </span>
+                        </div>
+
+                        {topList.length === 0 ? (
+                          <div className="text-xs text-slate-400 py-2 text-center">
+                            {tGrade(grade, "아직 기록 없음", "No record yet", "No record yet")}
+                          </div>
+                        ) : (
+                          <div className="space-y-1">
+                            {topList.map((rec, idx) => (
+                              <div
+                                key={rec.id}
+                                className="flex items-center justify-between gap-1.5 text-xs bg-white px-2.5 py-1.5 rounded-xl border border-amber-100"
+                              >
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span>
+                                    {idx === 0 ? "🥇" : idx === 1 ? "🥈" : "🥉"}
+                                  </span>
+                                  <span className="text-amber-950 font-bold whitespace-nowrap">
+                                    ⭐ {rec.score}점
+                                  </span>
+                                  {rec.bestStreak > 0 && (
+                                    <span className="text-orange-700 whitespace-nowrap">
+                                      🔥{rec.bestStreak}
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="text-[10px] text-slate-400 whitespace-nowrap">
+                                  {formatScoreDate(rec.dateIso)}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               )}
             </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-              {(
-                [
-                  { mode: "snake" as const, emoji: "🐛", label: "단어 뱀 게임 · Word Snake" },
-                  { mode: "quiz" as const, emoji: "🎯", label: "4지선다 퀴즈 · Quiz Show" },
-                  { mode: "maze" as const, emoji: "🐥", label: "미로 추격전 · Maze Chase" },
-                  { mode: "pairs" as const, emoji: "🔗", label: "단어 짝맞추기 · Pair Match" },
-                ]
-              ).map(({ mode, emoji, label }) => {
-                const topList = getTopScoresForMode(scoreRecords, mode, 3);
-                const best = topList[0]?.score ?? 0;
-                return (
-                  <div
-                    key={mode}
-                    className="rounded-2xl border-2 border-amber-100 bg-amber-50/35 p-3.5 space-y-2"
-                  >
-                    <div className="flex items-center justify-between gap-2 border-b border-amber-100 pb-2">
-                      <span className="text-xs sm:text-sm text-slate-800 flex items-center gap-1.5 truncate">
-                        <span>{emoji}</span>
-                        <span className="truncate">{label}</span>
-                      </span>
-                      <span className="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 border border-amber-300 text-xs whitespace-nowrap">
-                        🏆 {best}점
-                      </span>
-                    </div>
-
-                    {topList.length === 0 ? (
-                      <div className="text-xs text-slate-400 py-2 text-center">
-                        {tGrade(grade, "아직 기록 없음", "No record yet", "No record yet")}
-                      </div>
-                    ) : (
-                      <div className="space-y-1">
-                        {topList.map((rec, idx) => (
-                          <div
-                            key={rec.id}
-                            className="flex items-center justify-between gap-1.5 text-xs bg-white px-2.5 py-1.5 rounded-xl border border-amber-100"
-                          >
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span>
-                                {idx === 0 ? "🥇" : idx === 1 ? "🥈" : "🥉"}
-                              </span>
-                              <span className="text-amber-950 font-bold whitespace-nowrap">
-                                ⭐ {rec.score}점
-                              </span>
-                              {rec.bestStreak > 0 && (
-                                <span className="text-orange-700 whitespace-nowrap">
-                                  🔥{rec.bestStreak}
-                                </span>
-                              )}
-                            </div>
-                            <span className="text-[10px] text-slate-400 whitespace-nowrap">
-                              {formatScoreDate(rec.dateIso)}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     );
   }

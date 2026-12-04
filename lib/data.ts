@@ -21,12 +21,32 @@ export interface CurriculumMeta {
   keyCompetencies: string[];
 }
 
+export interface SentenceSlotOption {
+  id: string;
+  english: string;
+  korean: string;
+  emoji: string;
+  /** Full Korean translation when this chip is swapped into the frame */
+  fullKorean: string;
+}
+
 export interface SentencePattern {
   id: string;
   pattern: string;
   korean: string;
   grade: Grade;
   curriculumCategory: string;
+  /** Guided slot-substitution builder for sample patterns (v2 expands full textbook coverage) */
+  slotPractice?: {
+    /** Sentence frame with `{slot}` marker, e.g. "Hello, I am {slot}." */
+    templateEn: string;
+    /** Base Korean frame shown before selecting a chip */
+    baseKorean: string;
+    slotLabelKo: string;
+    slotLabelBilingual: string;
+    slotLabelEn: string;
+    options: SentenceSlotOption[];
+  };
   examples: {
     english: string;
     korean: string;
@@ -207,6 +227,19 @@ export const SENTENCE_PATTERNS: SentencePattern[] = [
     korean: "안녕하세요, 저는 ~이에요.",
     grade: 3,
     curriculumCategory: "인사 및 자기소개",
+    slotPractice: {
+      templateEn: "Hello, I am {slot}.",
+      baseKorean: "안녕하세요, 저는 [ ___ ]이에요.",
+      slotLabelKo: "이름이나 소개 말 고르기",
+      slotLabelBilingual: "Choose a word · 단어 바꿔 넣기",
+      slotLabelEn: "Choose a word to swap in",
+      options: [
+        { id: "minho", english: "Minho", korean: "민호", emoji: "👦", fullKorean: "안녕하세요, 저는 민호예요." },
+        { id: "student", english: "a 3rd grader", korean: "3학년", emoji: "🎒", fullKorean: "안녕하세요, 저는 3학년이에요." },
+        { id: "happy", english: "happy today", korean: "오늘 행복함", emoji: "😊", fullKorean: "안녕하세요, 저는 오늘 행복해요." },
+        { id: "friend", english: "your friend", korean: "너의 친구", emoji: "🤝", fullKorean: "안녕하세요, 저는 너의 친구예요." },
+      ],
+    },
     examples: [
       { english: "Hello, I am Minho.", korean: "안녕하세요, 저는 민호예요.", emoji: "👦" },
       { english: "Hello, I am a 3rd grader.", korean: "안녕하세요, 저는 3학년이에요.", emoji: "🎒" },
@@ -216,10 +249,23 @@ export const SENTENCE_PATTERNS: SentencePattern[] = [
   },
   {
     id: "g3-p2",
-    pattern: "What is this? — It's a ___.",
+    pattern: "What is this? — It's ___.",
     korean: "이것은 무엇인가요? — ~이에요.",
     grade: 3,
     curriculumCategory: "사물 묻고 답하기",
+    slotPractice: {
+      templateEn: "What is this? — It's {slot}.",
+      baseKorean: "이게 뭐예요? — [ ___ ]이에요.",
+      slotLabelKo: "물건 이름 바꿔 넣기",
+      slotLabelBilingual: "Swap an object · 물건 바꾸기",
+      slotLabelEn: "Choose an item to swap in",
+      options: [
+        { id: "pencil", english: "a pencil", korean: "연필", emoji: "✏️", fullKorean: "이게 뭐예요? — 연필이에요." },
+        { id: "eraser", english: "an eraser", korean: "지우개", emoji: "🧹", fullKorean: "이게 뭐예요? — 지우개예요." },
+        { id: "book", english: "a blue book", korean: "파란 책", emoji: "📘", fullKorean: "이게 뭐예요? — 파란 책이에요." },
+        { id: "apple", english: "an apple", korean: "사과", emoji: "🍎", fullKorean: "이게 뭐예요? — 사과예요." },
+      ],
+    },
     examples: [
       { english: "What is this? — It's a pencil.", korean: "이게 뭐예요? — 연필이에요.", emoji: "✏️" },
       { english: "What is this? — It's an eraser.", korean: "이게 뭐예요? — 지우개예요.", emoji: "🧹" },
@@ -231,10 +277,23 @@ export const SENTENCE_PATTERNS: SentencePattern[] = [
   // ── 4학년 핵심 패턴
   {
     id: "g4-p1",
-    pattern: "Can you ___? — Yes, I can. / No, I can't.",
-    korean: "~할 수 있나요? — 네, 할 수 있어요. / 아니요, 못해요.",
+    pattern: "Can you ___? — Yes, I can.",
+    korean: "~할 수 있나요? — 네, 할 수 있어요.",
     grade: 4,
     curriculumCategory: "능력 묻고 답하기",
+    slotPractice: {
+      templateEn: "Can you {slot}? — Yes, I can.",
+      baseKorean: "[ ___ ] 할 수 있나요? — 네, 할 수 있어요.",
+      slotLabelKo: "할 수 있는 동작 고르기",
+      slotLabelBilingual: "Choose an action · 동작 바꾸기",
+      slotLabelEn: "Choose an action to swap in",
+      options: [
+        { id: "swim", english: "swim", korean: "수영하다", emoji: "🏊", fullKorean: "수영할 수 있나요? — 네, 할 수 있어요." },
+        { id: "bike", english: "ride a bike", korean: "자전거 타다", emoji: "🚲", fullKorean: "자전거를 탈 수 있나요? — 네, 탈 수 있어요." },
+        { id: "piano", english: "play the piano", korean: "피아노 치다", emoji: "🎹", fullKorean: "피아노를 칠 수 있나요? — 네, 칠 수 있어요." },
+        { id: "sing", english: "sing a song", korean: "노래 부르다", emoji: "🎤", fullKorean: "노래를 부를 수 있나요? — 네, 부를 수 있어요." },
+      ],
+    },
     examples: [
       { english: "Can you swim well? — Yes, I can.", korean: "수영 잘할 수 있나요? — 네, 할 수 있어요.", emoji: "🏊" },
       { english: "Can you ride a bike? — Yes, I can.", korean: "자전거 탈 수 있나요? — 네, 탈 수 있어요.", emoji: "🚲" },
@@ -248,6 +307,19 @@ export const SENTENCE_PATTERNS: SentencePattern[] = [
     korean: "가장 좋아하는 ~은 무엇인가요?",
     grade: 4,
     curriculumCategory: "선호 묻고 답하기",
+    slotPractice: {
+      templateEn: "What's your favorite {slot}?",
+      baseKorean: "가장 좋아하는 [ ___ ]은(는) 무엇인가요?",
+      slotLabelKo: "주제 단어 바꿔 넣기",
+      slotLabelBilingual: "Swap a topic · 주제 바꾸기",
+      slotLabelEn: "Choose a topic to swap in",
+      options: [
+        { id: "food", english: "food", korean: "음식", emoji: "🍞", fullKorean: "가장 좋아하는 음식이 무엇인가요?" },
+        { id: "animal", english: "animal", korean: "동물", emoji: "🐶", fullKorean: "가장 좋아하는 동물이 무엇인가요?" },
+        { id: "color", english: "color", korean: "색깔", emoji: "🎨", fullKorean: "가장 좋아하는 색깔이 무엇인가요?" },
+        { id: "subject", english: "subject", korean: "과목", emoji: "📚", fullKorean: "가장 좋아하는 과목이 무엇인가요?" },
+      ],
+    },
     examples: [
       { english: "What's your favorite food? — I like bread.", korean: "가장 좋아하는 음식이 뭐예요? — 빵을 좋아해요.", emoji: "🍞" },
       { english: "What's your favorite animal? — I like dogs.", korean: "제일 좋아하는 동물이 뭐예요? — 강아지를 좋아해요.", emoji: "🐶" },
@@ -259,10 +331,23 @@ export const SENTENCE_PATTERNS: SentencePattern[] = [
   // ── 5학년 핵심 패턴
   {
     id: "g5-p1",
-    pattern: "I want to be a ___.",
+    pattern: "I want to be ___.",
     korean: "저는 ~가 되고 싶어요.",
     grade: 5,
     curriculumCategory: "희망 및 장래희망",
+    slotPractice: {
+      templateEn: "I want to be {slot}.",
+      baseKorean: "저는 [ ___ ]가 되고 싶어요.",
+      slotLabelKo: "장래희망 직업 고르기",
+      slotLabelBilingual: "Choose a job · 장래희망 바꾸기",
+      slotLabelEn: "Choose a dream job to swap in",
+      options: [
+        { id: "scientist", english: "a scientist", korean: "과학자", emoji: "🔬", fullKorean: "저는 과학자가 되고 싶어요." },
+        { id: "doctor", english: "a doctor", korean: "의사", emoji: "👨‍⚕️", fullKorean: "저는 의사가 되고 싶어요." },
+        { id: "teacher", english: "a teacher", korean: "선생님", emoji: "👩‍🏫", fullKorean: "저는 선생님이 되고 싶어요." },
+        { id: "artist", english: "an artist", korean: "화가 · 예술가", emoji: "🎨", fullKorean: "저는 화가가 되고 싶어요." },
+      ],
+    },
     examples: [
       { english: "I want to be a scientist.", korean: "저는 과학자가 되고 싶어요.", emoji: "🔬" },
       { english: "I want to be a kind doctor.", korean: "저는 친절한 의사가 되고 싶어요.", emoji: "👨‍⚕️" },
@@ -272,10 +357,23 @@ export const SENTENCE_PATTERNS: SentencePattern[] = [
   },
   {
     id: "g5-p2",
-    pattern: "Where is the ___? — Go straight and turn ___.",
-    korean: "~가 어디에 있나요? — 곧장 가서 ~쪽으로 도세요.",
+    pattern: "Where is the ___?",
+    korean: "~가 어디에 있나요?",
     grade: 5,
     curriculumCategory: "장소 및 길 안내",
+    slotPractice: {
+      templateEn: "Where is the {slot}?",
+      baseKorean: "[ ___ ]이(가) 어디에 있나요?",
+      slotLabelKo: "장소 이름 고르기",
+      slotLabelBilingual: "Choose a place · 장소 바꾸기",
+      slotLabelEn: "Choose a place to swap in",
+      options: [
+        { id: "library", english: "library", korean: "도서관", emoji: "🏛️", fullKorean: "도서관이 어디에 있나요?" },
+        { id: "post-office", english: "post office", korean: "우체국", emoji: "📮", fullKorean: "우체국이 어디에 있나요?" },
+        { id: "hospital", english: "hospital", korean: "병원", emoji: "🏥", fullKorean: "병원이 어디에 있나요?" },
+        { id: "park", english: "park", korean: "공원", emoji: "🌳", fullKorean: "공원이 어디에 있나요?" },
+      ],
+    },
     examples: [
       { english: "Where is the library? — Go straight and turn left.", korean: "도서관이 어디 있나요? — 직진해서 좌회전하세요.", emoji: "🏛️" },
       { english: "Where is the post office? — It's on your right.", korean: "우체국이 어디예요? — 오른편에 있어요.", emoji: "📮" },
@@ -290,6 +388,19 @@ export const SENTENCE_PATTERNS: SentencePattern[] = [
     korean: "어제 무엇을 했나요? — 저는 ~을 했어요.",
     grade: 6,
     curriculumCategory: "과거 일과 경험 표현",
+    slotPractice: {
+      templateEn: "What did you do yesterday? — I {slot}.",
+      baseKorean: "어제 무엇을 했나요? — 저는 [ ___ ].",
+      slotLabelKo: "과거 행동 고르기",
+      slotLabelBilingual: "Swap a past action · 과거 행동",
+      slotLabelEn: "Choose a past action to swap in",
+      options: [
+        { id: "visited", english: "visited my grandparents", korean: "조부모님 댁에 갔다", emoji: "🏡", fullKorean: "어제 무엇을 했나요? — 조부모님 댁을 방문했어요." },
+        { id: "tennis", english: "played tennis", korean: "테니스를 쳤다", emoji: "🎾", fullKorean: "어제 무엇을 했나요? — 테니스를 쳤어요." },
+        { id: "book", english: "read a mystery book", korean: "추리 책을 읽었다", emoji: "📖", fullKorean: "어제 무엇을 했나요? — 추리 소설을 읽었어요." },
+        { id: "movie", english: "watched a movie", korean: "영화를 봤다", emoji: "🎬", fullKorean: "어제 무엇을 했나요? — 영화를 봤어요." },
+      ],
+    },
     examples: [
       { english: "What did you do yesterday? — I visited my grandparents.", korean: "어제 뭐 했어요? — 조부모님 댁을 방문했어요.", emoji: "🏡" },
       { english: "What did you do yesterday? — I played tennis.", korean: "어제 뭐 했어요? — 테니스를 쳤어요.", emoji: "🎾" },
@@ -303,6 +414,19 @@ export const SENTENCE_PATTERNS: SentencePattern[] = [
     korean: "제 생각에는 우리가 ~해야 해요.",
     grade: 6,
     curriculumCategory: "의견 제시 및 토론",
+    slotPractice: {
+      templateEn: "In my opinion, we should {slot}.",
+      baseKorean: "제 생각에는 우리가 [ ___ ]해야 해요.",
+      slotLabelKo: "생각이나 제안 고르기",
+      slotLabelBilingual: "Choose an idea · 생각 바꾸기",
+      slotLabelEn: "Choose an idea to swap in",
+      options: [
+        { id: "nature", english: "protect the environment", korean: "환경을 보호하다", emoji: "🌿", fullKorean: "제 생각에는 우리가 환경을 보호해야 해요." },
+        { id: "listen", english: "listen to each other", korean: "서로의 말을 듣다", emoji: "👂", fullKorean: "제 생각에는 우리가 서로의 말을 들어야 해요." },
+        { id: "energy", english: "save energy together", korean: "함께 에너지를 아끼다", emoji: "💡", fullKorean: "제 생각에는 우리가 함께 에너지를 아껴야 해요." },
+        { id: "recycle", english: "recycle paper and cans", korean: "종이와 캔을 재활용하다", emoji: "♻️", fullKorean: "제 생각에는 우리가 종이와 캔을 재활용해야 해요." },
+      ],
+    },
     examples: [
       { english: "In my opinion, we should protect the environment.", korean: "제 생각에는 우리가 환경을 보호해야 해요.", emoji: "🌿" },
       { english: "In my opinion, we should listen to each other.", korean: "제 생각에는 서로의 말을 경청해야 해요.", emoji: "👂" },

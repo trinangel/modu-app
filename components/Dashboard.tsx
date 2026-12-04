@@ -290,18 +290,6 @@ export default function Dashboard({
       {/* 2. The 3 Core Landing Modules Cards */}
       {/* ───────────────────────────────────────────────────────────── */}
       <div>
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <h2 className="text-xl sm:text-2xl font-black text-slate-800 tracking-tight flex items-center gap-2">
-              <span>📚</span>
-              <span>{meta.label} 핵심 학습 코스</span>
-            </h2>
-            <p className="text-xs sm:text-sm text-slate-500 font-medium">
-              원하는 학습 모듈을 선택하여 맞춤형 영어 학습을 시작하세요.
-            </p>
-          </div>
-        </div>
-
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           {modules.map((mod) => (
             <div
@@ -530,36 +518,6 @@ export default function Dashboard({
           </div>
         )}
       </section>
-
-      {/* ───────────────────────────────────────────────────────────── */}
-      {/* 4. SaaS Printable Worksheets Roadmap Teaser */}
-      {/* ───────────────────────────────────────────────────────────── */}
-      <div className="bg-gradient-to-r from-sky-50 via-teal-50/60 to-indigo-50/50 border border-sky-200/80 rounded-3xl p-5 sm:p-6 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <div className="w-12 h-12 rounded-2xl bg-sky-400 text-white flex items-center justify-center flex-shrink-0 text-2xl shadow-sm">
-            🩵
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-black text-slate-800">
-                선생님 & 학부모님을 위한 맞춤 학습지 출력 (Printables)
-              </span>
-              <span className="bg-sky-200 text-sky-900 text-[10px] font-black px-2 py-0.5 rounded-lg uppercase">
-                Coming Soon
-              </span>
-            </div>
-            <p className="text-xs sm:text-sm text-slate-600 mt-0.5 font-medium">
-              클릭 한 번으로 2022 개정 초등 필수 단어 쓰기 연습장, 단어 카드 시험지, 퀴즈 워크시트를 A4 PDF로 인쇄할 수 있습니다.
-            </p>
-          </div>
-        </div>
-        <button
-          disabled
-          className="px-4 py-2 rounded-xl text-xs font-bold bg-white text-sky-900 border border-sky-200 cursor-not-allowed opacity-85 whitespace-nowrap shadow-2xs"
-        >
-          출력 기능 준비 중 🖨️
-        </button>
-      </div>
 
       {/* ───────────────────────────────────────────────────────────── */}
       {/* 5. Quick Interactive Tip Card */}

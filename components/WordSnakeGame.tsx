@@ -44,7 +44,7 @@ interface Props {
 }
 
 type Pos = { r: number; c: number };
-type Tile = Pos & { word: VocabWord; span: number };
+type Tile = Pos & { word: VocabWord; span: number; rowSpan: number };
 type Status = "ready" | "countdown" | "playing" | "crashed" | "over";
 type SpeedPreset = "slow" | "normal" | "fast";
 type LivesPreset = 3 | 5 | 99; // 99 = Unlimited (∞)
@@ -232,43 +232,99 @@ function pickTarget(pool: VocabWord[], prevId?: string): VocabWord {
 
 // ── Word pill sizing ──
 // Pills are sized in "cqw" (1% of the arena width) so text always scales with the board.
-// `span` = how many grid cells the pill covers horizontally. The pill is also the hitbox:
-// touching any covered cell counts as eating that word.
+// Every word uses the exact same `UNIFORM_FONT_CQW` so longer words get wider pills,
+// and space-separated phrases stack vertically into a thicker 2-row pill (`rowSpan = 2`).
 const CELL_CQW = 100 / COLS;
+const UNIFORM_FONT_CQW = 2.05;
+
+function splitPhraseLines(text: string): string[] {
+  const parts = text.trim().split(/\s+/).filter(Boolean);
+  if (parts.length <= 1) return [text.trim()];
+  if (parts.length === 2) return parts;
+
+  // Balance 3+ word phrases cleanly into 2 stacked lines
+  let bestSplit = 1;
+  let bestDiff = Infinity;
+  for (let i = 1; i < parts.length; i++) {
+    const a = parts.slice(0, i).join(" ");
+    const b = parts.slice(i).join(" ");
+    const diff = Math.abs(a.length - b.length);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestSplit = i;
+    }
+  }
+  return [
+    parts.slice(0, bestSplit).join(" "),
+    parts.slice(bestSplit).join(" "),
+  ];
+}
+
+function estimateTextWidthCqw(line: string, fontCqw: number): number {
+  let units = 0;
+  for (const ch of line) {
+    if ("mwMW@".includes(ch)) units += 0.92;
+    else if (ch >= "A" && ch <= "Z") units += 0.72;
+    else if ("iltfjr1!|".includes(ch)) units += 0.42;
+    else if (ch === " ") units += 0.32;
+    else units += 0.6;
+  }
+  return units * fontCqw;
+}
 
 function pillMetrics(text: string) {
-  const len = Math.max(1, text.length);
-  // Proportioned for the wider 22x14 grid so pills fit neatly inside 1 row height (~4.5cqw)
-  const fontCqw = len <= 8 ? 2.05 : Math.max(1.5, (2.05 * 8) / len);
-  const padCqw = 3.2; // horizontal padding of pill + safety gap
-  const widthCqw = len * fontCqw * 0.56 + padCqw;
-  const span = Math.min(7, Math.max(2, Math.ceil(widthCqw / CELL_CQW)));
-  return { fontCqw, span };
+  const lines = splitPhraseLines(text);
+  const rowSpan = lines.length > 1 ? 2 : 1;
+  const fontCqw = UNIFORM_FONT_CQW;
+  const maxLineCqw = Math.max(
+    ...lines.map((line) => estimateTextWidthCqw(line, fontCqw))
+  );
+  const padCqw = 4.2; // pill horizontal padding + borders + wrapper gap
+  const widthCqw = maxLineCqw + padCqw;
+  const span = Math.min(8, Math.max(2, Math.ceil(widthCqw / CELL_CQW)));
+  return { fontCqw, span, rowSpan, lines };
 }
 
 const tileCoversCell = (t: Tile, p: Pos) =>
-  t.r === p.r && p.c >= t.c && p.c < t.c + t.span;
+  p.r >= t.r &&
+  p.r < t.r + t.rowSpan &&
+  p.c >= t.c &&
+  p.c < t.c + t.span;
 
-// Two pills may not touch: same-row pills need a 1-cell horizontal gap
-function tilesOverlap(a: { r: number; c: number; span: number }, b: Tile) {
-  if (Math.abs(a.r - b.r) > 0) return false;
-  return a.c < b.c + b.span + 1 && b.c < a.c + a.span + 1;
+// Two pills may not touch: enforce horizontal & optional vertical cell gaps
+function tilesOverlap(
+  a: { r: number; c: number; span: number; rowSpan: number },
+  b: Tile,
+  rowGap = 0,
+  colGap = 1
+) {
+  const rowOverlap =
+    a.r < b.r + b.rowSpan + rowGap && b.r < a.r + a.rowSpan + rowGap;
+  if (!rowOverlap) return false;
+  return a.c < b.c + b.span + colGap && b.c < a.c + a.span + colGap;
 }
 
 function freeSpot(
   snake: Pos[],
   taken: Tile[],
-  span: number
+  span: number,
+  rowSpan: number
 ): { r: number; c: number } | null {
   const head = snake[0];
+  const maxR = ROWS - rowSpan;
+  const maxC = COLS - span;
+
   // Pass 1: spacious placement keeping adjacent rows & head clearance open
   for (let i = 0; i < 500; i++) {
-    const r = Math.floor(Math.random() * ROWS);
-    const minC = 0;
-    const maxC = COLS - span;
-    const c = minC + Math.floor(Math.random() * (maxC - minC + 1));
-    const cand = { r, c, span };
-    const cells = Array.from({ length: span }, (_, k) => ({ r, c: c + k }));
+    const r = Math.floor(Math.random() * (maxR + 1));
+    const c = Math.floor(Math.random() * (maxC + 1));
+    const cand = { r, c, span, rowSpan };
+    const cells: Pos[] = [];
+    for (let dr = 0; dr < rowSpan; dr++) {
+      for (let dc = 0; dc < span; dc++) {
+        cells.push({ r: r + dr, c: c + dc });
+      }
+    }
     if (cells.some((cell) => snake.some((s) => same(s, cell)))) continue;
     if (
       cells.some(
@@ -276,19 +332,20 @@ function freeSpot(
       )
     )
       continue;
-    if (taken.some((t) => Math.abs(t.r - r) === 0 && tilesOverlap(cand, t)))
-      continue;
-    if (taken.some((t) => Math.abs(t.r - r) === 1 && tilesOverlap({ ...cand, r }, { ...t, r })))
-      continue;
+    if (taken.some((t) => tilesOverlap(cand, t, 1, 1))) continue;
     return { r, c };
   }
   // Pass 2 fallback if snake is very long: allow closer rows while still avoiding overlap
   for (let i = 0; i < 400; i++) {
-    const r = Math.floor(Math.random() * ROWS);
-    const maxC = COLS - span;
+    const r = Math.floor(Math.random() * (maxR + 1));
     const c = Math.floor(Math.random() * (maxC + 1));
-    const cand = { r, c, span };
-    const cells = Array.from({ length: span }, (_, k) => ({ r, c: c + k }));
+    const cand = { r, c, span, rowSpan };
+    const cells: Pos[] = [];
+    for (let dr = 0; dr < rowSpan; dr++) {
+      for (let dc = 0; dc < span; dc++) {
+        cells.push({ r: r + dr, c: c + dc });
+      }
+    }
     if (cells.some((cell) => snake.some((s) => same(s, cell)))) continue;
     if (
       cells.some(
@@ -296,7 +353,7 @@ function freeSpot(
       )
     )
       continue;
-    if (taken.some((t) => tilesOverlap(cand, t))) continue;
+    if (taken.some((t) => tilesOverlap(cand, t, 0, 1))) continue;
     return { r, c };
   }
   return null;
@@ -319,16 +376,17 @@ function spawnTiles(
   while (tiles.length + words.length < tileCount && others.length) {
     words.push(others.pop()!);
   }
-  // Place the longest (widest) words first so they get the best spots
-  const ordered = [...words].sort(
-    (a, b) =>
-      (b.word || b.english || "").length - (a.word || a.english || "").length
-  );
+  // Place the largest footprints (2-row / longest pills) first so they get clean spots
+  const ordered = [...words].sort((a, b) => {
+    const ma = pillMetrics(a.word || a.english || "");
+    const mb = pillMetrics(b.word || b.english || "");
+    return mb.rowSpan * mb.span - ma.rowSpan * ma.span;
+  });
   for (const word of ordered) {
     const text = word.word || word.english || "";
-    const { span } = pillMetrics(text);
-    const pos = freeSpot(snake, tiles, span);
-    if (pos) tiles.push({ ...pos, span, word });
+    const { span, rowSpan } = pillMetrics(text);
+    const pos = freeSpot(snake, tiles, span, rowSpan);
+    if (pos) tiles.push({ ...pos, span, rowSpan, word });
   }
   return tiles;
 }
@@ -376,6 +434,7 @@ export default function WordSnakeGame({
     soundEnabled,
   });
   const [showHowToPlay, setShowHowToPlay] = useState<boolean>(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [showScoreboard, setShowScoreboard] = useState<boolean>(false);
   const [scoreRecords, setScoreRecords] = useState<ScoreRecord[]>([]);
   const [isNewHighScore, setIsNewHighScore] = useState<boolean>(false);
@@ -799,9 +858,237 @@ export default function WordSnakeGame({
       className={
         isFullscreen
           ? "fixed inset-0 z-50 w-screen h-screen overflow-hidden bg-gradient-to-b from-amber-50 via-orange-50/70 to-sky-50 p-2 sm:p-4 flex items-center justify-center"
-          : "w-full space-y-4 animate-bounce-in"
+          : "w-full space-y-3.5 animate-bounce-in"
       }
     >
+      {/* Collapsible Top Game Settings Tab (Hidden in Fullscreen) */}
+      {!isFullscreen && (
+        <div
+          className={`bg-white rounded-2xl border-2 ${theme.frame} shadow-2xs w-full shrink-0 transition-all ${
+            isSettingsOpen ? "p-4 sm:p-5 space-y-3.5" : "px-4 py-2.5 sm:px-5"
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => setIsSettingsOpen((v) => !v)}
+            aria-expanded={isSettingsOpen}
+            className="w-full flex flex-wrap items-center justify-between gap-2.5 text-left cursor-pointer group"
+          >
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <span className="inline-flex items-center gap-2 text-sm sm:text-base font-medium text-slate-800">
+                <Settings2 size={17} className="text-emerald-600 shrink-0" />
+                <span>
+                  {tGrade(
+                    grade,
+                    "게임 설정",
+                    "Game Settings · 게임 설정",
+                    "Game Settings"
+                  )}
+                </span>
+              </span>
+
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <span className="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200/80 whitespace-nowrap">
+                  🔊 {settings.soundEnabled ? tGrade(grade, "켜기", "On", "On") : tGrade(grade, "끄기", "Off", "Off")}
+                </span>
+                <span className="px-2 py-0.5 rounded-lg bg-rose-50 text-rose-800 border border-rose-200/80 whitespace-nowrap">
+                  ❤️ {settings.maxHearts === 99 ? tGrade(grade, "무제한", "무제한", "Free") : `${settings.maxHearts}개`}
+                </span>
+                <span className="px-2 py-0.5 rounded-lg bg-amber-50 text-amber-900 border border-amber-200/80 whitespace-nowrap">
+                  ⚡{" "}
+                  {settings.speedPreset === "slow"
+                    ? tGrade(grade, "천천히", "천천히", "Slow")
+                    : settings.speedPreset === "fast"
+                    ? tGrade(grade, "빠르게", "빠르게", "Fast")
+                    : tGrade(grade, "보통", "보통", "Normal")}
+                </span>
+                <span className="px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200/80 whitespace-nowrap">
+                  📚 {tGrade(grade, `${settings.tileCount}개`, `${settings.tileCount}개`, `${settings.tileCount}`)}
+                </span>
+                <span className="px-2 py-0.5 rounded-lg bg-sky-50 text-sky-800 border border-sky-200/80 whitespace-nowrap">
+                  🧱 {settings.wallLosesLife ? tGrade(grade, "목숨 -1", "목숨 -1", "-1 ❤️") : tGrade(grade, "벽 통과", "벽 통과", "Wrap")}
+                </span>
+              </div>
+            </div>
+
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-amber-50 group-hover:bg-amber-100 border border-amber-200 text-xs font-bold text-amber-900 shrink-0 transition-colors">
+              <span>
+                {tGrade(
+                  grade,
+                  isSettingsOpen ? "닫기" : "열기",
+                  isSettingsOpen ? "Close · 닫기" : "Open · 열기",
+                  isSettingsOpen ? "Close" : "Open"
+                )}
+              </span>
+              {isSettingsOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+            </span>
+          </button>
+
+          {isSettingsOpen && (
+            <div className="pt-3 border-t border-amber-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
+              {/* 1. Sound vs No Sound */}
+              <div className="bg-indigo-50/60 border border-indigo-200/80 rounded-2xl p-3 space-y-2">
+                <div className="text-xs sm:text-sm text-indigo-950 whitespace-nowrap">
+                  🔊{" "}
+                  {tGrade(
+                    grade,
+                    "단어 소리 읽기",
+                    "Word Audio · 소리",
+                    "Word Audio"
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => updateSetting("soundEnabled", true)}
+                    className={`h-9 px-2.5 rounded-xl text-xs sm:text-sm border transition-all cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
+                      settings.soundEnabled
+                        ? "bg-indigo-600 text-white border-indigo-700 shadow-2xs"
+                        : "bg-white text-slate-700 border-indigo-200 hover:bg-indigo-100/60"
+                    }`}
+                  >
+                    <Volume2 size={14} className="shrink-0" />
+                    <span>{tGrade(grade, "켜기", "On", "On")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateSetting("soundEnabled", false)}
+                    className={`h-9 px-2.5 rounded-xl text-xs sm:text-sm border transition-all cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
+                      !settings.soundEnabled
+                        ? "bg-indigo-600 text-white border-indigo-700 shadow-2xs"
+                        : "bg-white text-slate-700 border-indigo-200 hover:bg-indigo-100/60"
+                    }`}
+                  >
+                    <VolumeX size={14} className="shrink-0" />
+                    <span>{tGrade(grade, "끄기", "Off", "Off")}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* 2. Lives Count */}
+              <div className="bg-rose-50/60 border border-rose-200/80 rounded-2xl p-3 space-y-2">
+                <div className="text-xs sm:text-sm text-rose-950 whitespace-nowrap">
+                  ❤️ {tGrade(grade, "목숨 개수", "Lives · 목숨", "Lives")}
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {([3, 5, 99] as LivesPreset[]).map((lv) => (
+                    <button
+                      key={lv}
+                      type="button"
+                      onClick={() => updateSetting("maxHearts", lv)}
+                      className={`h-9 px-2 rounded-xl text-xs sm:text-sm border transition-all cursor-pointer whitespace-nowrap flex items-center justify-center ${
+                        settings.maxHearts === lv
+                          ? "bg-rose-500 text-white border-rose-600 shadow-2xs"
+                          : "bg-white text-slate-700 border-rose-200 hover:bg-rose-100/60"
+                      }`}
+                    >
+                      {lv === 99
+                        ? tGrade(grade, "무제한", "무제한", "Free")
+                        : `${lv}개`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 3. Speed */}
+              <div className="bg-amber-50/60 border border-amber-200/80 rounded-2xl p-3 space-y-2">
+                <div className="text-xs sm:text-sm text-amber-950 whitespace-nowrap">
+                  ⚡ {tGrade(grade, "이동 속도", "Speed · 속도", "Movement Speed")}
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: "slow", ko: "천천히", en: "Slow" },
+                      { id: "normal", ko: "보통", en: "Normal" },
+                      { id: "fast", ko: "빠르게", en: "Fast" },
+                    ] as { id: SpeedPreset; ko: string; en: string }[]
+                  ).map((sp) => (
+                    <button
+                      key={sp.id}
+                      type="button"
+                      onClick={() => updateSetting("speedPreset", sp.id)}
+                      className={`h-9 px-2 rounded-xl text-xs sm:text-sm border transition-all cursor-pointer whitespace-nowrap flex items-center justify-center ${
+                        settings.speedPreset === sp.id
+                          ? "bg-amber-500 text-white border-amber-600 shadow-2xs"
+                          : "bg-white text-slate-700 border-amber-200 hover:bg-amber-100/60"
+                      }`}
+                    >
+                      {tGrade(grade, sp.ko, sp.ko, sp.en)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 4. Words on Screen */}
+              <div className="bg-emerald-50/60 border border-emerald-200/80 rounded-2xl p-3 space-y-2">
+                <div className="text-xs sm:text-sm text-emerald-950 whitespace-nowrap">
+                  📚{" "}
+                  {tGrade(
+                    grade,
+                    "화면 단어 개수",
+                    "Words · 단어 수",
+                    "Word Choices"
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {([2, 4, 6] as (2 | 4 | 6)[]).map((cnt) => (
+                    <button
+                      key={cnt}
+                      type="button"
+                      onClick={() => updateSetting("tileCount", cnt)}
+                      className={`h-9 px-2 rounded-xl text-xs sm:text-sm border transition-all cursor-pointer whitespace-nowrap flex items-center justify-center ${
+                        settings.tileCount === cnt
+                          ? "bg-emerald-600 text-white border-emerald-700 shadow-2xs"
+                          : "bg-white text-slate-700 border-emerald-200 hover:bg-emerald-100/60"
+                      }`}
+                    >
+                      {tGrade(grade, `${cnt}개`, `${cnt}개`, `${cnt}`)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 5. Wall Collision Rule */}
+              <div className="bg-sky-50/60 border border-sky-200/80 rounded-2xl p-3 space-y-2">
+                <div className="text-xs sm:text-sm text-sky-950 whitespace-nowrap">
+                  🧱{" "}
+                  {tGrade(
+                    grade,
+                    "벽에 닿으면?",
+                    "Wall Rule · 벽 규칙",
+                    "Wall Touch Rule"
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => updateSetting("wallLosesLife", false)}
+                    className={`h-9 px-2.5 rounded-xl text-xs sm:text-sm border transition-all cursor-pointer whitespace-nowrap flex items-center justify-center ${
+                      !settings.wallLosesLife
+                        ? "bg-sky-600 text-white border-sky-700 shadow-2xs"
+                        : "bg-white text-slate-700 border-sky-200 hover:bg-sky-100/60"
+                    }`}
+                  >
+                    {tGrade(grade, "벽 통과", "벽 통과", "Wrap")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateSetting("wallLosesLife", true)}
+                    className={`h-9 px-2.5 rounded-xl text-xs sm:text-sm border transition-all cursor-pointer whitespace-nowrap flex items-center justify-center ${
+                      settings.wallLosesLife
+                        ? "bg-sky-600 text-white border-sky-700 shadow-2xs"
+                        : "bg-white text-slate-700 border-sky-200 hover:bg-sky-100/60"
+                    }`}
+                  >
+                    {tGrade(grade, "목숨 -1", "목숨 -1", "-1 ❤️")}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Unified Game Cabinet: Attached Target Word Header + Arena + Side D-Pad */}
       <div
         className={`bg-white border-2 ${theme.frame} rounded-3xl shadow-[0_10px_30px_-12px_rgba(30,41,59,0.18)] overflow-hidden w-full shrink-0 ${
@@ -983,11 +1270,12 @@ export default function WordSnakeGame({
                 backgroundSize: `${cellW * 2}% ${cellH * 2}%`,
               }}
             >
-              {/* Word tiles: one-line pills sized to the word, hitbox = pill width */}
+              {/* Word tiles: uniform font size; longer words extend horizontally & spaced phrases stack into thicker 2-row pills */}
               {g.tiles.map((t) => {
                 const flash = g.flash?.id === t.word.id ? g.flash.kind : null;
                 const text = t.word.word || t.word.english || "";
-                const { fontCqw } = pillMetrics(text);
+                const { fontCqw, lines } = pillMetrics(text);
+                const isStacked = lines.length > 1;
                 return (
                   <div
                     key={t.word.id}
@@ -996,12 +1284,12 @@ export default function WordSnakeGame({
                       left: `${t.c * cellW}%`,
                       top: `${t.r * cellH}%`,
                       width: `${t.span * cellW}%`,
-                      height: `${cellH}%`,
-                      padding: "0 0.4%",
+                      height: `${t.rowSpan * cellH}%`,
+                      padding: isStacked ? "0.45% 0.4%" : "0 0.4%",
                     }}
                   >
                     <span
-                      className={`w-full text-center whitespace-nowrap rounded-3xl border-2 leading-none shadow-[0_4px_10px_-3px_rgba(30,41,59,0.22)] font-english transition-transform duration-200 ${
+                      className={`w-full text-center whitespace-nowrap rounded-3xl border-2 shadow-[0_4px_10px_-3px_rgba(30,41,59,0.22)] font-english transition-transform duration-200 flex flex-col items-center justify-center ${
                         flash === "bad"
                           ? "bg-rose-100 border-rose-400 text-rose-900 scale-90"
                           : flash === "good"
@@ -1012,10 +1300,17 @@ export default function WordSnakeGame({
                         fontFamily: "'Fredoka', sans-serif",
                         fontWeight: 600,
                         fontSize: `${fontCqw}cqw`,
-                        padding: "0.6cqw 1.3cqw",
+                        lineHeight: isStacked ? 1.15 : 1,
+                        padding: isStacked
+                          ? "0.75cqw 1.3cqw"
+                          : "0.6cqw 1.3cqw",
                       }}
                     >
-                      {text}
+                      {lines.map((line, idx) => (
+                        <span key={idx} className="block leading-[inherit]">
+                          {line}
+                        </span>
+                      ))}
                     </span>
                   </div>
                 );
@@ -1245,9 +1540,9 @@ export default function WordSnakeGame({
                       <span>
                         {tGrade(
                           grade,
-                          "벽에 닿으면 목숨 1개와 몸 길이의 1/3만 줄고 그 자리에서 계속 이어할 수 있어요! (아래 ⚙️ 설정에서 바꿀 수 있어요)",
-                          "Hitting a wall only trims 1/3 of your length & 1 heart so you keep playing! Customize rules in ⚙️ Settings below!",
-                          "Hitting a wall only costs 1 life and 1/3 of your snake's length — never lose all your progress! Customize rules below."
+                          "벽에 닿으면 목숨 1개와 몸 길이의 1/3만 줄고 그 자리에서 계속 이어할 수 있어요! (위쪽 ⚙️ 설정 탭에서 바꿀 수 있어요)",
+                          "Hitting a wall only trims 1/3 of your length & 1 heart so you keep playing! Customize rules in ⚙️ Settings above!",
+                          "Hitting a wall only costs 1 life and 1/3 of your snake's length — never lose all your progress! Customize rules above."
                         )}
                       </span>
                     </li>
@@ -1679,201 +1974,6 @@ export default function WordSnakeGame({
           </div>
         </div>
       </div>
-
-      {/* ───────────────────────────────────────────────────────────── */}
-      {/* Bottom Game Intensity & Custom Settings Bar (Hidden in Fullscreen) */}
-      {/* ───────────────────────────────────────────────────────────── */}
-      {!isFullscreen && (
-      <div className="bg-white rounded-3xl border-2 border-amber-200/90 p-4 sm:p-5 shadow-2xs space-y-3.5 w-full shrink-0">
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-2 text-sm sm:text-base text-slate-800">
-            <Settings2 size={18} className="text-emerald-600" />
-            <span>
-              {tGrade(
-                grade,
-                "⚙️ 나만의 게임 난이도 조절 (언제든 바꿀 수 있어요!)",
-                "⚙️ Game Intensity & Settings · 난이도 맞춤 설정",
-                "⚙️ Customize Game Intensity & Rules"
-              )}
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={toggleFullscreen}
-            className="h-9 px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-xs sm:text-sm flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
-          >
-            {isFullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-            <span>
-              {isFullscreen
-                ? tGrade(grade, "전체 화면 닫기", "Exit Fullscreen", "Exit Fullscreen")
-                : tGrade(grade, "전체 화면으로 보기", "Fullscreen · 전체 화면", "Fullscreen Mode")}
-            </span>
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
-          {/* 1. Sound vs No Sound */}
-          <div className="bg-indigo-50/60 border border-indigo-200/80 rounded-2xl p-3 space-y-2">
-            <div className="text-xs sm:text-sm text-indigo-950 whitespace-nowrap">
-              🔊{" "}
-              {tGrade(
-                grade,
-                "단어 소리 읽기",
-                "Word Audio · 소리",
-                "Word Audio"
-              )}
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                onClick={() => updateSetting("soundEnabled", true)}
-                className={`h-9 px-2.5 rounded-xl text-xs sm:text-sm border transition-all cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
-                  settings.soundEnabled
-                    ? "bg-indigo-600 text-white border-indigo-700 shadow-2xs"
-                    : "bg-white text-slate-700 border-indigo-200 hover:bg-indigo-100/60"
-                }`}
-              >
-                <Volume2 size={14} className="shrink-0" />
-                <span>{tGrade(grade, "켜기", "On", "On")}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => updateSetting("soundEnabled", false)}
-                className={`h-9 px-2.5 rounded-xl text-xs sm:text-sm border transition-all cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap ${
-                  !settings.soundEnabled
-                    ? "bg-indigo-600 text-white border-indigo-700 shadow-2xs"
-                    : "bg-white text-slate-700 border-indigo-200 hover:bg-indigo-100/60"
-                }`}
-              >
-                <VolumeX size={14} className="shrink-0" />
-                <span>{tGrade(grade, "끄기", "Off", "Off")}</span>
-              </button>
-            </div>
-          </div>
-
-          {/* 2. Lives Count */}
-          <div className="bg-rose-50/60 border border-rose-200/80 rounded-2xl p-3 space-y-2">
-            <div className="text-xs sm:text-sm text-rose-950 whitespace-nowrap">
-              ❤️ {tGrade(grade, "목숨 개수", "Lives · 목숨", "Lives")}
-            </div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {([3, 5, 99] as LivesPreset[]).map((lv) => (
-                <button
-                  key={lv}
-                  type="button"
-                  onClick={() => updateSetting("maxHearts", lv)}
-                  className={`h-9 px-2 rounded-xl text-xs sm:text-sm border transition-all cursor-pointer whitespace-nowrap flex items-center justify-center ${
-                    settings.maxHearts === lv
-                      ? "bg-rose-500 text-white border-rose-600 shadow-2xs"
-                      : "bg-white text-slate-700 border-rose-200 hover:bg-rose-100/60"
-                  }`}
-                >
-                  {lv === 99
-                    ? tGrade(grade, "무제한", "무제한", "Free")
-                    : `${lv}개`}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* 3. Speed */}
-          <div className="bg-amber-50/60 border border-amber-200/80 rounded-2xl p-3 space-y-2">
-            <div className="text-xs sm:text-sm text-amber-950 whitespace-nowrap">
-              ⚡ {tGrade(grade, "이동 속도", "Speed · 속도", "Movement Speed")}
-            </div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {(
-                [
-                  { id: "slow", ko: "천천히", en: "Slow" },
-                  { id: "normal", ko: "보통", en: "Normal" },
-                  { id: "fast", ko: "빠르게", en: "Fast" },
-                ] as { id: SpeedPreset; ko: string; en: string }[]
-              ).map((sp) => (
-                <button
-                  key={sp.id}
-                  type="button"
-                  onClick={() => updateSetting("speedPreset", sp.id)}
-                  className={`h-9 px-2 rounded-xl text-xs sm:text-sm border transition-all cursor-pointer whitespace-nowrap flex items-center justify-center ${
-                    settings.speedPreset === sp.id
-                      ? "bg-amber-500 text-white border-amber-600 shadow-2xs"
-                      : "bg-white text-slate-700 border-amber-200 hover:bg-amber-100/60"
-                  }`}
-                >
-                  {tGrade(grade, sp.ko, sp.ko, sp.en)}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* 4. Words on Screen */}
-          <div className="bg-emerald-50/60 border border-emerald-200/80 rounded-2xl p-3 space-y-2">
-            <div className="text-xs sm:text-sm text-emerald-950 whitespace-nowrap">
-              📚{" "}
-              {tGrade(
-                grade,
-                "화면 단어 개수",
-                "Words · 단어 수",
-                "Word Choices"
-              )}
-            </div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {([2, 4, 6] as (2 | 4 | 6)[]).map((cnt) => (
-                <button
-                  key={cnt}
-                  type="button"
-                  onClick={() => updateSetting("tileCount", cnt)}
-                  className={`h-9 px-2 rounded-xl text-xs sm:text-sm border transition-all cursor-pointer whitespace-nowrap flex items-center justify-center ${
-                    settings.tileCount === cnt
-                      ? "bg-emerald-600 text-white border-emerald-700 shadow-2xs"
-                      : "bg-white text-slate-700 border-emerald-200 hover:bg-emerald-100/60"
-                  }`}
-                >
-                  {tGrade(grade, `${cnt}개`, `${cnt}개`, `${cnt}`)}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* 5. Wall Collision Rule */}
-          <div className="bg-sky-50/60 border border-sky-200/80 rounded-2xl p-3 space-y-2">
-            <div className="text-xs sm:text-sm text-sky-950 whitespace-nowrap">
-              🧱{" "}
-              {tGrade(
-                grade,
-                "벽에 닿으면?",
-                "Wall Rule · 벽 규칙",
-                "Wall Touch Rule"
-              )}
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                onClick={() => updateSetting("wallLosesLife", false)}
-                className={`h-9 px-2.5 rounded-xl text-xs sm:text-sm border transition-all cursor-pointer whitespace-nowrap flex items-center justify-center ${
-                  !settings.wallLosesLife
-                    ? "bg-sky-600 text-white border-sky-700 shadow-2xs"
-                    : "bg-white text-slate-700 border-sky-200 hover:bg-sky-100/60"
-                }`}
-              >
-                {tGrade(grade, "벽 통과", "벽 통과", "Wrap")}
-              </button>
-              <button
-                type="button"
-                onClick={() => updateSetting("wallLosesLife", true)}
-                className={`h-9 px-2.5 rounded-xl text-xs sm:text-sm border transition-all cursor-pointer whitespace-nowrap flex items-center justify-center ${
-                  settings.wallLosesLife
-                    ? "bg-sky-600 text-white border-sky-700 shadow-2xs"
-                    : "bg-white text-slate-700 border-sky-200 hover:bg-sky-100/60"
-                }`}
-              >
-                {tGrade(grade, "목숨 -1", "목숨 -1", "-1 ❤️")}
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-      )}
     </div>
   );
 }

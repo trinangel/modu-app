@@ -6,6 +6,8 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
   LayoutGrid,
   Layers,
   RotateCw,
@@ -23,7 +25,7 @@ import {
   VocabWord,
 } from "@/lib/data";
 import VocabCard from "./VocabCard";
-import { getGradeUiCopy } from "@/utils/gradeLanguage";
+import { getGradeUiCopy, tGrade } from "@/utils/gradeLanguage";
 
 interface Props {
   grade: Grade;
@@ -164,6 +166,7 @@ export default function VocabularyModule({
   const [cardIndex, setCardIndex] = useState(0);
   const [viewMode, setViewMode] = useState<"grid" | "flashcard">("grid");
   const [globalFlipped, setGlobalFlipped] = useState<boolean>(false);
+  const [isFilterOpen, setIsFilterOpen] = useState<boolean>(true);
   const ui = useMemo(() => getGradeUiCopy(grade), [grade]);
 
   // When parent header grade changes, synchronize
@@ -232,6 +235,25 @@ export default function VocabularyModule({
     setGlobalFlipped(false);
   };
 
+  const getCategoryMeta = (cat: string) => {
+    const display = getCategoryDisplay(cat);
+    const label =
+      cat === "All"
+        ? ui.vocabPage.allCategoryLabel
+        : ui.tier === "en-heavy"
+        ? cat
+        : ui.tier === "bilingual"
+        ? `${display.label} · ${cat}`
+        : display.label;
+    return {
+      emoji: cat === "All" ? CATEGORY_PASTEL_THEMES.All.icon : display.emoji,
+      label,
+      count: categoryCounts[cat] || 0,
+    };
+  };
+
+  const activeCategoryDisplay = getCategoryMeta(selectedCategory);
+
   return (
     <div className="space-y-6 animate-bounce-in">
       {/* ───────────────────────────────────────────────────────────── */}
@@ -268,95 +290,148 @@ export default function VocabularyModule({
       </div>
 
       {/* ───────────────────────────────────────────────────────────── */}
-      {/* ── Search & Topic Category Filter (3 rows of 5 cells)      ── */}
+      {/* ── Collapsible Search & Topic Category Filter Card         ── */}
       {/* ───────────────────────────────────────────────────────────── */}
-      <div className="bg-white p-6 sm:p-8 rounded-3xl border border-amber-100/90 shadow-sm space-y-6">
-        {/* Real-time Search Input Bar */}
-        <div className="relative">
-          <Search
-            size={22}
-            className="absolute left-4 top-1/2 -translate-y-1/2 text-amber-500"
-          />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setCardIndex(0);
-            }}
-            placeholder={ui.vocabPage.searchPlaceholder}
-            className="w-full pl-12 pr-10 py-3.5 rounded-2xl bg-amber-50/50 border-2 border-amber-200 text-base sm:text-lg text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-400 focus:bg-white transition-all"
-          />
-          {searchQuery && (
-            <button
-              onClick={() => setSearchQuery("")}
-              className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
-              title="검색어 지우기"
-            >
-              <X size={18} />
-            </button>
-          )}
-        </div>
-
-        {/* Topic Category Filter Grid (3 rows of 5 evenly sized rectangular cells) */}
-        <div className="space-y-3.5">
-          <div className="flex items-center justify-between text-base sm:text-lg">
-            <span className="flex items-center gap-2 text-amber-950">
-              <Filter size={18} className="text-amber-600" />
-              <span>{ui.vocabPage.categoryHeading}</span>
+      <div
+        className={`bg-white rounded-3xl border border-amber-100/90 shadow-sm transition-all ${
+          isFilterOpen ? "p-5 sm:p-6" : "px-5 py-4 sm:px-6"
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => setIsFilterOpen((open) => !open)}
+          aria-expanded={isFilterOpen}
+          className="w-full flex flex-wrap items-center justify-between gap-3 text-left cursor-pointer group"
+        >
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+            <span className="inline-flex items-center gap-2 text-base sm:text-lg text-amber-950 font-medium">
+              <Filter size={18} className="text-amber-600 shrink-0" />
+              <span>
+                {tGrade(
+                  grade,
+                  "검색 & 주제 필터",
+                  "Search & Topics · 검색 & 주제",
+                  "Search & Topic Filters"
+                )}
+              </span>
             </span>
+
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-50 border border-amber-200/80 text-xs sm:text-sm text-amber-950">
+              <span>{activeCategoryDisplay.emoji}</span>
+              <span className="truncate max-w-[180px] sm:max-w-none">
+                {activeCategoryDisplay.label}
+              </span>
+              <span className="px-1.5 py-0.5 rounded-md bg-amber-200/70 text-amber-950 text-xs">
+                {activeCategoryDisplay.count}
+              </span>
+            </span>
+
+            {searchQuery.trim() && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-100 border border-slate-200 text-xs sm:text-sm text-slate-700">
+                <Search size={12} className="text-slate-500" />
+                <span className="truncate max-w-[140px]">
+                  &ldquo;{searchQuery.trim()}&rdquo;
+                </span>
+              </span>
+            )}
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 sm:gap-3.5">
-            {categoryList.map((cat, idx) => {
-              const count = categoryCounts[cat] || 0;
-              const isSelected = selectedCategory === cat;
-              const display = getCategoryDisplay(cat);
-              const labelKo =
-                cat === "All"
-                  ? ui.vocabPage.allCategoryLabel
-                  : ui.tier === "en-heavy"
-                  ? cat
-                  : ui.tier === "bilingual"
-                  ? `${display.label} · ${cat}`
-                  : display.label;
-              const theme =
-                cat === "All"
-                  ? CATEGORY_PASTEL_THEMES.All
-                  : {
-                      ...CATEGORY_PALETTE[(idx - 1) % CATEGORY_PALETTE.length],
-                      icon: display.emoji,
-                    };
+          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 group-hover:bg-amber-100 border border-amber-200 text-xs sm:text-sm text-amber-900 shrink-0 transition-colors">
+            <span>
+              {tGrade(
+                grade,
+                isFilterOpen ? "접기" : "펼치기",
+                isFilterOpen ? "Hide · 접기" : "Show · 펼치기",
+                isFilterOpen ? "Hide" : "Show"
+              )}
+            </span>
+            {isFilterOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+          </span>
+        </button>
 
-              // Hide empty categories in active grade view to keep UI uncluttered
-              if (count === 0 && cat !== "All") return null;
-
-              return (
+        {isFilterOpen && (
+          <div className="pt-5 mt-4 border-t border-amber-100/80 space-y-5">
+            {/* Real-time Search Input Bar */}
+            <div className="relative">
+              <Search
+                size={22}
+                className="absolute left-4 top-1/2 -translate-y-1/2 text-amber-500"
+              />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setCardIndex(0);
+                }}
+                placeholder={ui.vocabPage.searchPlaceholder}
+                className="w-full pl-12 pr-10 py-3.5 rounded-2xl bg-amber-50/50 border-2 border-amber-200 text-base sm:text-lg text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-400 focus:bg-white transition-all"
+              />
+              {searchQuery && (
                 <button
-                  key={cat}
-                  onClick={() => handleCategoryChange(cat)}
-                  className={`w-full px-4 py-4 rounded-xl text-sm sm:text-base lg:text-lg transition-all duration-200 border-2 flex items-center justify-between gap-2.5 hover:-translate-y-0.5 active:scale-98 cursor-pointer shadow-xs hover:shadow-md ${
-                    isSelected
-                      ? theme.active + " ring-2 ring-offset-1 ring-amber-300/80"
-                      : theme.inactive
-                  }`}
+                  onClick={() => setSearchQuery("")}
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
+                  title="검색어 지우기"
                 >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <span className="text-xl sm:text-2xl drop-shadow-2xs shrink-0">{theme.icon}</span>
-                    <span className="tracking-tight truncate">{labelKo}</span>
-                  </span>
-                  <span
-                    className={`text-xs sm:text-sm px-2.5 py-0.5 rounded-lg min-w-[28px] text-center shadow-2xs shrink-0 ${
-                      isSelected ? theme.countActive : theme.countInactive
-                    }`}
-                  >
-                    {count}
-                  </span>
+                  <X size={18} />
                 </button>
-              );
-            })}
+              )}
+            </div>
+
+            {/* Topic Category Filter Grid (3 rows of 5 evenly sized rectangular cells) */}
+            <div className="space-y-3.5">
+              <div className="flex items-center justify-between text-base sm:text-lg">
+                <span className="flex items-center gap-2 text-amber-950">
+                  <Filter size={18} className="text-amber-600" />
+                  <span>{ui.vocabPage.categoryHeading}</span>
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 sm:gap-3.5">
+                {categoryList.map((cat, idx) => {
+                  const meta = getCategoryMeta(cat);
+                  const count = meta.count;
+                  const isSelected = selectedCategory === cat;
+                  const labelKo = meta.label;
+                  const theme =
+                    cat === "All"
+                      ? CATEGORY_PASTEL_THEMES.All
+                      : {
+                          ...CATEGORY_PALETTE[(idx - 1) % CATEGORY_PALETTE.length],
+                          icon: meta.emoji,
+                        };
+
+                  // Hide empty categories in active grade view to keep UI uncluttered
+                  if (count === 0 && cat !== "All") return null;
+
+                  return (
+                    <button
+                      key={cat}
+                      onClick={() => handleCategoryChange(cat)}
+                      className={`w-full px-4 py-4 rounded-xl text-sm sm:text-base lg:text-lg transition-all duration-200 border-2 flex items-center justify-between gap-2.5 hover:-translate-y-0.5 active:scale-98 cursor-pointer shadow-xs hover:shadow-md ${
+                        isSelected
+                          ? theme.active + " ring-2 ring-offset-1 ring-amber-300/80"
+                          : theme.inactive
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <span className="text-xl sm:text-2xl drop-shadow-2xs shrink-0">{theme.icon}</span>
+                        <span className="tracking-tight truncate">{labelKo}</span>
+                      </span>
+                      <span
+                        className={`text-xs sm:text-sm px-2.5 py-0.5 rounded-lg min-w-[28px] text-center shadow-2xs shrink-0 ${
+                          isSelected ? theme.countActive : theme.countInactive
+                        }`}
+                      >
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* ───────────────────────────────────────────────────────────── */}

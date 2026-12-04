@@ -258,8 +258,8 @@ export function getGradeUiCopy(grade: Grade): GradeUiCopy {
         bannerTitle: "신나는 단어 짝꿍 미니게임 🎮",
         bannerSub: "하고 싶은 게임과 단어장을 골라 재미있게 놀면서 단어를 외워봐요!",
         startBtn: (count) => `게임 시작하기 (${count}단어)`,
-        step1Title: "어떤 게임을 해볼까요?",
-        step2Title: "어떤 단어장으로 연습할까요?",
+        step1Title: "어떤 단어장으로 연습할까요?",
+        step2Title: "어떤 게임을 해볼까요?",
         currentDeckBadge: (label, count) => `현재 선택: ${label} (${count}단어)`,
         modes: {
           pairsTitle: "짝꿍 카드 연결하기",
@@ -407,8 +407,8 @@ export function getGradeUiCopy(grade: Grade): GradeUiCopy {
         bannerTitle: "Word Arcade Mini-Games · 단어 미니게임 🎮",
         bannerSub: "Pick a game mode and word deck to start playing! 게임 모드와 단어장을 골라보세요.",
         startBtn: (count) => `Start Game · 시작 (${count})`,
-        step1Title: "Step 1. Choose Game Mode · 게임 방식 선택",
-        step2Title: "Step 2. Choose Word Deck · 단어장 선택",
+        step1Title: "Step 1. Choose Word Deck · 단어장 선택",
+        step2Title: "Step 2. Choose Game Mode · 게임 방식 선택",
         currentDeckBadge: (label, count) => `Selected 선택: ${label} (${count} words)`,
         modes: {
           pairsTitle: "Pair Match · 짝꿍 카드 연결",
@@ -545,8 +545,8 @@ export function getGradeUiCopy(grade: Grade): GradeUiCopy {
       bannerTitle: "MODU Word Arcade Challenge 🎮",
       bannerSub: "Choose an arcade game mode and select your vocabulary deck to begin!",
       startBtn: (count) => `Start Game (${count} Words)`,
-      step1Title: "1. Select Your Arcade Mode",
-      step2Title: "2. Select Your Vocabulary Deck",
+      step1Title: "1. Select Your Vocabulary Deck",
+      step2Title: "2. Select Your Arcade Mode",
       currentDeckBadge: (label, count) => `Active Deck: ${label} (${count} words)`,
       modes: {
         pairsTitle: "Pair Match Challenge",

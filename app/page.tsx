@@ -256,7 +256,7 @@ export default function Home() {
       badgeBg: "bg-amber-100 text-amber-600 shadow-md shadow-amber-100",
       pillBadge: "bg-amber-100/80 text-amber-800 border-amber-200",
       btnBg: "bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-500 hover:to-amber-600 text-white shadow-amber-300/40",
-      icon: <Sparkles size={30} className="text-amber-600" />,
+      icon: <Sparkles size={28} className="text-amber-600" />,
       tag: ui.modules.phonics.tag,
       cta: ui.modules.phonics.cta,
     },
@@ -268,7 +268,7 @@ export default function Home() {
       badgeBg: "bg-indigo-100 text-indigo-600 shadow-md shadow-indigo-100",
       pillBadge: "bg-indigo-100/80 text-indigo-800 border-indigo-200",
       btnBg: "bg-gradient-to-r from-indigo-500 to-blue-600 hover:from-indigo-600 hover:to-blue-700 text-white shadow-indigo-300/40",
-      icon: <BookOpen size={30} className="text-indigo-600" />,
+      icon: <BookOpen size={28} className="text-indigo-600" />,
       tag: ui.modules.vocabulary.tag,
       cta: ui.modules.vocabulary.cta,
       featured: true,
@@ -281,7 +281,7 @@ export default function Home() {
       badgeBg: "bg-rose-100 text-rose-600 shadow-md shadow-rose-100",
       pillBadge: "bg-rose-100/80 text-rose-800 border-rose-200",
       btnBg: "bg-gradient-to-r from-rose-500 to-pink-500 hover:from-rose-600 hover:to-pink-600 text-white shadow-rose-300/40",
-      icon: <MessageCircle size={30} className="text-rose-600" />,
+      icon: <MessageCircle size={28} className="text-rose-600" />,
       tag: ui.modules.sentences.tag,
       cta: ui.modules.sentences.cta,
     },
@@ -293,21 +293,21 @@ export default function Home() {
       badgeBg: "bg-emerald-100 text-emerald-600 shadow-md shadow-emerald-100",
       pillBadge: "bg-emerald-100/80 text-emerald-800 border-emerald-200",
       btnBg: "bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white shadow-emerald-300/40",
-      icon: <Gamepad2 size={30} className="text-emerald-600" />,
+      icon: <Gamepad2 size={28} className="text-emerald-600" />,
       tag: ui.modules.game.tag,
       cta: ui.modules.game.cta,
     },
   ];
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-amber-50/90 via-orange-50/50 to-sky-50/60 text-slate-800 antialiased selection:bg-amber-200 selection:text-amber-950">
+    <div className="min-h-screen flex flex-col bg-gradient-to-b from-amber-50/90 via-orange-50/50 to-sky-50/60 text-slate-800 antialiased selection:bg-amber-200 selection:text-amber-950">
       {/* ───────────────────────────────────────────────────────────── */}
-      {/* Top Navigation & Grade Selector Header (Uniform h-12 Cells)   */}
+      {/* Top Navigation & Grade Selector Header                        */}
       {/* ───────────────────────────────────────────────────────────── */}
-      <header className="sticky top-0 z-50 w-full bg-white/95 backdrop-blur-md border-b border-amber-200/80 shadow-xs transition-all">
+      <header className="sticky top-0 z-50 shrink-0 w-full bg-white/95 backdrop-blur-md border-b border-amber-200/80 shadow-xs transition-all">
         <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-10">
-          {/* Top Bar: Bigger Brand Logo + 5 Equal-Sized h-12 Nav Tabs + h-12 Right Action Buttons */}
-          <div className="flex items-center justify-between py-3 sm:py-3.5 gap-3 lg:gap-6">
+          {/* Top Bar: Taller Brand Logo + 5 Equal-Sized Nav Tabs + Right Action Buttons */}
+          <div className="flex items-center justify-between py-3.5 sm:py-4 gap-3 lg:gap-6">
             {/* Brand Logo ("M" in Londrina Solid, "MODU" in Londrina Sketch) */}
             <button
               onClick={() => setView("dashboard")}
@@ -328,10 +328,10 @@ export default function Home() {
             </button>
 
             {/* Center Navigation Tabs (5 Strictly Equal-Width Tabs, Same Size Across Grades 3-6, Zero Cutoff) */}
-            <nav className="hidden md:grid grid-cols-5 gap-2 flex-1 max-w-[820px] min-w-0">
+            <nav className="hidden md:grid grid-cols-5 gap-2.5 flex-1 max-w-[820px] min-w-0">
               <button
                 onClick={() => setView("dashboard")}
-                className={`modu-tactile-btn w-full h-11 lg:h-12 px-2 rounded-xl text-sm lg:text-base xl:text-lg flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${
+                className={`modu-tactile-btn w-full h-12 lg:h-14 px-2 rounded-xl text-base lg:text-lg xl:text-xl flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${
                   view === "dashboard"
                     ? "bg-amber-400 text-amber-950 border-amber-500 shadow-xs"
                     : "bg-amber-50/70 border-amber-200/80 text-slate-700 hover:text-amber-950 hover:bg-amber-100/70 hover:border-amber-300"
@@ -341,7 +341,7 @@ export default function Home() {
               </button>
               <button
                 onClick={() => setView("phonics")}
-                className={`modu-tactile-btn w-full h-11 lg:h-12 px-2 rounded-xl text-sm lg:text-base xl:text-lg flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${
+                className={`modu-tactile-btn w-full h-12 lg:h-14 px-2 rounded-xl text-base lg:text-lg xl:text-xl flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${
                   view === "phonics"
                     ? "bg-amber-500 text-white border-amber-600 shadow-xs"
                     : "bg-amber-50/70 border-amber-200/80 text-slate-700 hover:text-amber-900 hover:bg-amber-100/70 hover:border-amber-300"
@@ -351,7 +351,7 @@ export default function Home() {
               </button>
               <button
                 onClick={() => setView("vocabulary")}
-                className={`modu-tactile-btn w-full h-11 lg:h-12 px-2 rounded-xl text-sm lg:text-base xl:text-lg flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${
+                className={`modu-tactile-btn w-full h-12 lg:h-14 px-2 rounded-xl text-base lg:text-lg xl:text-xl flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${
                   view === "vocabulary"
                     ? "bg-indigo-600 text-white border-indigo-700 shadow-xs"
                     : "bg-amber-50/70 border-amber-200/80 text-slate-700 hover:text-indigo-800 hover:bg-amber-100/70 hover:border-amber-300"
@@ -361,7 +361,7 @@ export default function Home() {
               </button>
               <button
                 onClick={() => setView("sentences")}
-                className={`modu-tactile-btn w-full h-11 lg:h-12 px-2 rounded-xl text-sm lg:text-base xl:text-lg flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${
+                className={`modu-tactile-btn w-full h-12 lg:h-14 px-2 rounded-xl text-base lg:text-lg xl:text-xl flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${
                   view === "sentences"
                     ? "bg-rose-500 text-white border-rose-600 shadow-xs"
                     : "bg-amber-50/70 border-amber-200/80 text-slate-700 hover:text-rose-800 hover:bg-amber-100/70 hover:border-amber-300"
@@ -371,7 +371,7 @@ export default function Home() {
               </button>
               <button
                 onClick={() => setView("game")}
-                className={`modu-tactile-btn w-full h-11 lg:h-12 px-2 rounded-xl text-sm lg:text-base xl:text-lg flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${
+                className={`modu-tactile-btn w-full h-12 lg:h-14 px-2 rounded-xl text-base lg:text-lg xl:text-xl flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${
                   view === "game"
                     ? "bg-emerald-500 text-white border-emerald-600 shadow-xs"
                     : "bg-amber-50/70 border-amber-200/80 text-slate-700 hover:text-emerald-800 hover:bg-amber-100/70 hover:border-amber-300"
@@ -382,22 +382,22 @@ export default function Home() {
             </nav>
 
             {/* Right Action Cluster (Consistent Width Across Grades 3-6) */}
-            <div className="flex items-center gap-1.5 lg:gap-2 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
               {/* Voice Gender Switcher with Clear Speaker + Label */}
               <div
-                className="h-11 lg:h-12 px-1.5 rounded-xl bg-amber-50/80 border-2 border-amber-200/80 flex items-center gap-1.5"
+                className="h-12 lg:h-14 px-2 rounded-xl bg-amber-50/80 border-2 border-amber-200/80 flex items-center gap-1.5"
                 role="group"
                 aria-label="영어 음성 선택"
                 title="영어 발음 목소리 선택 (여성 / 남성)"
               >
-                <span className="inline-flex items-center gap-1 pl-1.5 pr-0.5 text-xs lg:text-sm text-amber-900 whitespace-nowrap select-none">
-                  <Volume2 size={15} className="text-amber-700 shrink-0" />
+                <span className="inline-flex items-center gap-1 pl-1 pr-0.5 text-sm lg:text-base text-amber-900 whitespace-nowrap select-none">
+                  <Volume2 size={16} className="text-amber-700 shrink-0" />
                   <span>{grade === 3 ? "음성" : "Voice"}</span>
                 </span>
-                <div className="grid grid-cols-2 gap-1">
+                <div className="grid grid-cols-2 gap-1.5">
                   <button
                     onClick={() => handleSetVoiceGender("female")}
-                    className={`modu-tactile-btn h-8 lg:h-9 min-w-[78px] xl:min-w-[92px] px-2 rounded-lg text-xs lg:text-sm xl:text-base flex items-center justify-center whitespace-nowrap cursor-pointer border ${
+                    className={`modu-tactile-btn h-9 lg:h-10 min-w-[76px] xl:min-w-[88px] px-2.5 rounded-lg text-sm lg:text-base flex items-center justify-center whitespace-nowrap cursor-pointer border ${
                       voiceGender === "female"
                         ? "bg-rose-100 text-rose-800 border-rose-300 shadow-2xs"
                         : "bg-white/80 border-amber-200/70 text-slate-600 hover:text-slate-900"
@@ -408,7 +408,7 @@ export default function Home() {
                   </button>
                   <button
                     onClick={() => handleSetVoiceGender("male")}
-                    className={`modu-tactile-btn h-8 lg:h-9 min-w-[78px] xl:min-w-[92px] px-2 rounded-lg text-xs lg:text-sm xl:text-base flex items-center justify-center whitespace-nowrap cursor-pointer border ${
+                    className={`modu-tactile-btn h-9 lg:h-10 min-w-[76px] xl:min-w-[88px] px-2.5 rounded-lg text-sm lg:text-base flex items-center justify-center whitespace-nowrap cursor-pointer border ${
                       voiceGender === "male"
                         ? "bg-blue-100 text-blue-800 border-blue-300 shadow-2xs"
                         : "bg-white/80 border-amber-200/70 text-slate-600 hover:text-slate-900"
@@ -423,7 +423,7 @@ export default function Home() {
               {/* My Practice Set Button — Consistent Width Across Grades */}
               <button
                 onClick={() => setView("myset")}
-                className={`modu-tactile-btn h-11 lg:h-12 sm:min-w-[162px] xl:min-w-[180px] px-3 rounded-xl text-sm lg:text-base xl:text-lg shadow-xs whitespace-nowrap cursor-pointer flex items-center justify-center gap-2 border-2 ${
+                className={`modu-tactile-btn h-12 lg:h-14 sm:min-w-[164px] xl:min-w-[184px] px-3.5 rounded-xl text-base lg:text-lg xl:text-xl shadow-xs whitespace-nowrap cursor-pointer flex items-center justify-center gap-2 border-2 ${
                   view === "myset"
                     ? "bg-gradient-to-r from-amber-400 to-amber-500 text-white border-amber-500 shadow-sm"
                     : "bg-amber-50 text-amber-950 hover:bg-amber-100 border-amber-200/90"
@@ -431,7 +431,7 @@ export default function Home() {
               >
                 <span className="hidden sm:inline">{ui.nav.myWordbook}</span>
                 <span
-                  className={`min-w-[26px] h-6 px-2 rounded-lg text-sm flex items-center justify-center ${
+                  className={`min-w-[28px] h-7 px-2 rounded-lg text-sm lg:text-base flex items-center justify-center ${
                     view === "myset"
                       ? "bg-white text-amber-600"
                       : "bg-amber-400 text-white"
@@ -498,8 +498,8 @@ export default function Home() {
           </div>
 
           {/* Grade-Based Pastel Color-Coded Selector Bar (3rd Red/Coral, 4th Yellow, 5th Green, 6th Blue) */}
-          <div className="flex items-center justify-between gap-3 py-3 border-t border-amber-100/80">
-            <span className="text-base sm:text-lg text-amber-950 pr-1 flex items-center whitespace-nowrap shrink-0">
+          <div className="flex items-center justify-between gap-3 py-3 sm:py-3.5 border-t border-amber-100/80">
+            <span className="text-base sm:text-lg lg:text-xl text-amber-950 pr-1 flex items-center whitespace-nowrap shrink-0">
               <span>{ui.nav.gradeLabel}</span>
             </span>
 
@@ -511,7 +511,7 @@ export default function Home() {
                   <button
                     key={g}
                     onClick={() => setGrade(g)}
-                    className={`modu-tactile-btn h-12 px-3 sm:px-5 rounded-xl text-base sm:text-lg lg:text-xl flex items-center justify-center gap-2 whitespace-nowrap border-2 cursor-pointer ${
+                    className={`modu-tactile-btn h-12 lg:h-14 px-3 sm:px-5 rounded-xl text-base sm:text-lg lg:text-xl flex items-center justify-center gap-2 whitespace-nowrap border-2 cursor-pointer ${
                       isActive ? gm.btnActive : gm.btnInactive
                     }`}
                   >
@@ -529,7 +529,7 @@ export default function Home() {
       {/* ───────────────────────────────────────────────────────────── */}
       {view === "dashboard" && (
         <section
-          className={`w-full relative overflow-hidden shadow-xs transition-colors duration-300 font-ui ${meta.bannerBg}`}
+          className={`w-full shrink-0 relative overflow-hidden shadow-xs transition-colors duration-300 font-ui ${meta.bannerBg}`}
         >
           <div
             className={`absolute top-0 right-0 w-96 h-96 rounded-full blur-3xl -translate-y-24 translate-x-24 pointer-events-none ${meta.bannerGlowA}`}
@@ -538,18 +538,18 @@ export default function Home() {
             className={`absolute bottom-0 left-1/3 w-72 h-72 rounded-full blur-3xl translate-y-20 pointer-events-none ${meta.bannerGlowB}`}
           />
 
-          <div className="w-full max-w-[1440px] mx-auto px-6 sm:px-10 py-9 sm:py-12 relative z-10 flex items-start sm:items-center gap-6 sm:gap-7">
+          <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-10 py-6 sm:py-7 relative z-10 flex items-center gap-5 sm:gap-6">
             <div
-              className={`w-16 h-16 sm:w-20 sm:h-20 rounded-3xl backdrop-blur-md border-2 flex items-center justify-center text-4xl sm:text-5xl shadow-xs shrink-0 transition-colors ${meta.bannerIconBox}`}
+              className={`w-16 h-16 sm:w-[4.5rem] sm:h-[4.5rem] rounded-3xl backdrop-blur-md border-2 flex items-center justify-center text-4xl sm:text-[2.75rem] shadow-xs shrink-0 transition-colors ${meta.bannerIconBox}`}
             >
               {meta.emoji}
             </div>
 
-            <div className="space-y-2.5">
+            <div className="space-y-1.5 min-w-0">
               {/* English Sub-tagline Pill */}
               <div className="flex flex-wrap items-center gap-2">
                 <span
-                  className={`inline-flex items-center gap-1.5 border px-4 py-1 rounded-xl text-sm sm:text-base lg:text-lg tracking-wide shadow-2xs transition-colors ${meta.bannerTagPill}`}
+                  className={`inline-flex items-center gap-1.5 border px-3.5 py-0.5 rounded-xl text-sm sm:text-base tracking-wide shadow-2xs transition-colors ${meta.bannerTagPill}`}
                   style={{ fontFamily: "'Londrina Solid', 'Jua', sans-serif" }}
                 >
                   ✨ {ui.hero.subTagline}
@@ -558,7 +558,7 @@ export default function Home() {
 
               {/* Main Title / Hook */}
               <h1
-                className={`text-2xl sm:text-4xl lg:text-[2.75rem] font-normal tracking-tight leading-snug transition-colors ${meta.bannerTitleText}`}
+                className={`text-2xl sm:text-3xl lg:text-[2.45rem] font-normal tracking-tight leading-tight transition-colors ${meta.bannerTitleText}`}
                 style={{ fontFamily: "'Jua', 'Londrina Solid', sans-serif" }}
               >
                 {ui.hero.mainTitle}
@@ -566,7 +566,7 @@ export default function Home() {
 
               {/* Grade-Scaled Friendly Subtitle */}
               <p
-                className={`text-base sm:text-lg lg:text-xl transition-colors ${meta.bannerSubText}`}
+                className={`text-base sm:text-lg lg:text-xl leading-snug transition-colors ${meta.bannerSubText}`}
               >
                 {ui.hero.gradeSubtitle}
               </p>
@@ -578,93 +578,64 @@ export default function Home() {
       {/* ───────────────────────────────────────────────────────────── */}
       {/* Wide Main Container (Streamlined Whitespace & Low Load)       */}
       {/* ───────────────────────────────────────────────────────────── */}
-      <main className="w-full max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-10 py-10 sm:py-12">
+      <main
+        className={`w-full max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-10 ${
+          view === "dashboard"
+            ? "flex-1 flex flex-col justify-center py-5 sm:py-6"
+            : view === "myset"
+            ? "py-4 sm:py-5"
+            : "py-6 sm:py-8"
+        }`}
+      >
         {view === "dashboard" && (
-          <div className="space-y-12 animate-bounce-in">
+          <div className="animate-bounce-in">
             {/* ───────────────────────────────────────────────────────── */}
-            {/* Core Learning Module Cards (Unified Signaling & Lift)     */}
+            {/* Core Learning Module Cards (Compact, Stubby Proportions)  */}
             {/* ───────────────────────────────────────────────────────── */}
-            <div className="space-y-6">
-              <h2 className="text-2xl sm:text-3xl text-slate-800 tracking-tight flex items-center gap-2.5">
-                <span>📚</span>
-                <span>{ui.hero.courseSectionTitle}</span>
-              </h2>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-7 lg:gap-8">
-                {modules.map((mod) => (
-                  <div
-                    key={mod.id}
-                    onClick={() => setView(mod.id)}
-                    className="modu-card-lift bg-white rounded-3xl border-2 border-amber-100/90 hover:border-amber-300 p-7 sm:p-8 shadow-xs cursor-pointer flex flex-col justify-between group relative overflow-hidden"
-                  >
-                    <div className="flex items-center justify-between gap-2 mb-6">
-                      <div
-                        className={`w-16 h-16 rounded-2xl flex items-center justify-center transition-transform duration-200 group-hover:scale-108 shrink-0 ${mod.badgeBg}`}
-                      >
-                        {mod.icon}
-                      </div>
-                      <span
-                        className={`text-xs sm:text-sm px-3.5 py-1.5 rounded-xl border ${mod.pillBadge}`}
-                      >
-                        {mod.tag}
-                      </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 lg:gap-6">
+              {modules.map((mod) => (
+                <div
+                  key={mod.id}
+                  onClick={() => setView(mod.id)}
+                  className="modu-card-lift bg-white rounded-3xl border-2 border-amber-100/90 hover:border-amber-300 p-5 lg:p-6 shadow-xs cursor-pointer flex flex-col justify-between group relative overflow-hidden"
+                >
+                  <div className="flex items-center justify-between gap-2 mb-3.5">
+                    <div
+                      className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center transition-transform duration-200 group-hover:scale-108 shrink-0 ${mod.badgeBg}`}
+                    >
+                      {mod.icon}
                     </div>
+                    <span
+                      className={`text-xs sm:text-sm px-3 py-1 rounded-xl border ${mod.pillBadge}`}
+                    >
+                      {mod.tag}
+                    </span>
+                  </div>
 
-                    <div className="space-y-3">
-                      <div>
-                        <h3 className="text-2xl sm:text-[1.65rem] font-normal text-slate-800 tracking-tight group-hover:text-amber-600 transition-colors leading-snug whitespace-nowrap">
-                          {mod.title}
-                        </h3>
-                        <p className="text-base sm:text-lg text-amber-900/80 mt-0.5 whitespace-nowrap">
-                          {mod.korean}
-                        </p>
-                      </div>
-                      <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
-                        {mod.descKo}
+                  <div className="space-y-2">
+                    <div>
+                      <h3 className="text-xl sm:text-[1.45rem] font-normal text-slate-800 tracking-tight group-hover:text-amber-600 transition-colors leading-snug whitespace-nowrap">
+                        {mod.title}
+                      </h3>
+                      <p className="text-sm sm:text-base text-amber-900/80 mt-0.5 whitespace-nowrap">
+                        {mod.korean}
                       </p>
                     </div>
-
-                    <div className="pt-7">
-                      <button
-                        className={`modu-tactile-btn w-full h-12 px-5 rounded-xl text-base sm:text-lg flex items-center justify-center gap-2 shadow-xs cursor-pointer ${mod.btnBg}`}
-                      >
-                        <span>{mod.cta}</span>
-                        <ChevronRight size={20} />
-                      </button>
-                    </div>
+                    <p className="text-sm text-slate-600 leading-relaxed">
+                      {mod.descKo}
+                    </p>
                   </div>
-                ))}
-              </div>
-            </div>
 
-            {/* ───────────────────────────────────────────────────────── */}
-            {/* Printables Teaser Card                                    */}
-            {/* ───────────────────────────────────────────────────────── */}
-            <div className="bg-gradient-to-r from-sky-50 via-teal-50/60 to-indigo-50/50 border border-sky-200/80 rounded-3xl p-6 sm:p-8 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-5">
-              <div className="flex items-center gap-4">
-                <div className="w-14 h-14 rounded-2xl bg-sky-400 text-white flex items-center justify-center flex-shrink-0 text-3xl shadow-sm">
-                  🩵
-                </div>
-                <div>
-                  <div className="flex items-center gap-2.5 flex-wrap">
-                    <span className="text-base sm:text-lg text-slate-800">
-                      {ui.printables.title}
-                    </span>
-                    <span className="bg-sky-200 text-sky-900 text-xs px-2.5 py-0.5 rounded-lg uppercase">
-                      Coming Soon
-                    </span>
+                  <div className="pt-4">
+                    <button
+                      className={`modu-tactile-btn w-full h-11 sm:h-12 px-5 rounded-xl text-base sm:text-lg flex items-center justify-center gap-2 shadow-xs cursor-pointer ${mod.btnBg}`}
+                    >
+                      <span>{mod.cta}</span>
+                      <ChevronRight size={20} />
+                    </button>
                   </div>
-                  <p className="text-sm sm:text-base text-slate-600 mt-1">
-                    {ui.printables.desc}
-                  </p>
                 </div>
-              </div>
-              <button
-                disabled
-                className="h-12 px-5 rounded-xl text-sm sm:text-base bg-white text-sky-900 border border-sky-200 cursor-not-allowed opacity-85 whitespace-nowrap shadow-2xs"
-              >
-                {ui.printables.btn}
-              </button>
+              ))}
             </div>
           </div>
         )}
