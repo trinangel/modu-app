@@ -82,6 +82,43 @@ function shuffleArray<T>(arr: T[]): T[] {
   return copy;
 }
 
+function resolveWordIconSrc(word: VocabWord): string | null {
+  const rawIcon = word.iconKey?.trim() || "";
+  if (!rawIcon) return null;
+  if (rawIcon.startsWith("/")) return rawIcon;
+  return `/icons/${rawIcon.endsWith(".svg") ? rawIcon : `${rawIcon}.svg`}`;
+}
+
+function WordVisual({
+  word,
+  emojiClassName = "text-3xl",
+}: {
+  word: VocabWord;
+  emojiClassName?: string;
+}) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const iconSrc = resolveWordIconSrc(word);
+  const label = word.word || word.english;
+
+  if (iconSrc && failedSrc !== iconSrc) {
+    return (
+      <img
+        src={iconSrc}
+        alt={label}
+        draggable={false}
+        onError={() => setFailedSrc(iconSrc)}
+        className="w-full h-full object-contain pointer-events-none select-none"
+      />
+    );
+  }
+
+  return (
+    <span className={`${emojiClassName} select-none leading-none`}>
+      {word.emoji}
+    </span>
+  );
+}
+
 export default function MatchingGameModule({
   grade,
   setView,
@@ -1187,7 +1224,9 @@ export default function MatchingGameModule({
                 title="클릭하여 발음 듣기"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="text-2xl shrink-0">{w.emoji}</span>
+                  <div className="w-9 h-9 rounded-xl bg-white/90 border border-amber-100 flex items-center justify-center p-1.5 shrink-0 overflow-hidden">
+                    <WordVisual word={w} emojiClassName="text-xl" />
+                  </div>
                   <div className="min-w-0">
                     <div
                       className="text-sm sm:text-base font-bold text-slate-800 truncate font-english"
@@ -1689,9 +1728,9 @@ export default function MatchingGameModule({
                         aria-hidden="true"
                       />
                     )}
-                    <span className="text-3xl sm:text-4xl shrink-0">
-                      {w.emoji}
-                    </span>
+                    <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-amber-50/80 border border-amber-100 flex items-center justify-center p-1.5 shrink-0 overflow-hidden">
+                      <WordVisual word={w} emojiClassName="text-2xl sm:text-3xl" />
+                    </div>
                     <span
                       className="text-xl sm:text-2xl font-bold tracking-wide truncate font-english"
                       style={{ fontFamily: "'Fredoka', sans-serif" }}
@@ -1966,8 +2005,11 @@ export default function MatchingGameModule({
 
               {/* Target Word Card */}
               <div className="flex flex-col items-center text-center space-y-4 py-3 sm:py-5">
-                <div className="w-28 h-28 sm:w-36 sm:h-36 rounded-3xl bg-amber-50 border-2 border-amber-200 flex items-center justify-center text-6xl sm:text-7xl shadow-2xs">
-                  {roundWords[quizIndex].emoji}
+                <div className="w-28 h-28 sm:w-36 sm:h-36 rounded-3xl bg-amber-50 border-2 border-amber-200 flex items-center justify-center p-4 sm:p-5 shadow-2xs overflow-hidden">
+                  <WordVisual
+                    word={roundWords[quizIndex]}
+                    emojiClassName="text-6xl sm:text-7xl"
+                  />
                 </div>
 
                 <div className="flex items-center gap-3.5">

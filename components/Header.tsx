@@ -1,7 +1,6 @@
 "use client";
 
-import { Volume2 } from "lucide-react";
-import { Grade, ViewId, VoiceGender } from "@/lib/types";
+import { Grade, ViewId } from "@/lib/types";
 import { getGradeUiCopy } from "@/utils/gradeLanguage";
 
 interface HeaderProps {
@@ -10,8 +9,6 @@ interface HeaderProps {
   view: ViewId;
   setView: (v: ViewId) => void;
   starCount: number;
-  voiceGender: VoiceGender;
-  setVoiceGender: (gender: VoiceGender) => void;
 }
 
 const gradePastelStyles: Record<
@@ -54,8 +51,6 @@ export default function Header({
   view,
   setView,
   starCount,
-  voiceGender,
-  setVoiceGender,
 }: HeaderProps) {
   const ui = getGradeUiCopy(grade);
 
@@ -139,43 +134,6 @@ export default function Header({
 
           {/* Right Action Cluster (Consistent Width Across Grades 3-6) */}
           <div className="flex items-center gap-1.5 lg:gap-2 shrink-0">
-            {/* Voice Gender Switcher with Clear Speaker + Label */}
-            <div
-              className="h-11 lg:h-12 px-1.5 rounded-xl bg-amber-50/80 border-2 border-amber-200/80 flex items-center gap-1.5"
-              role="group"
-              aria-label="영어 음성 선택"
-              title="영어 발음 목소리 선택 (여성 / 남성)"
-            >
-              <span className="inline-flex items-center gap-1 pl-1.5 pr-0.5 text-xs lg:text-sm text-amber-900 whitespace-nowrap select-none">
-                <Volume2 size={15} className="text-amber-700 shrink-0" />
-                <span>{grade === 3 ? "음성" : "Voice"}</span>
-              </span>
-              <div className="grid grid-cols-2 gap-1">
-                <button
-                  onClick={() => setVoiceGender("female")}
-                  className={`h-8 lg:h-9 min-w-[78px] xl:min-w-[92px] px-2 rounded-lg text-xs lg:text-sm xl:text-base transition-all flex items-center justify-center whitespace-nowrap cursor-pointer border ${
-                    voiceGender === "female"
-                      ? "bg-rose-100 text-rose-800 border-rose-300 shadow-2xs"
-                      : "bg-white/80 border-amber-200/70 text-slate-600 hover:text-slate-900"
-                  }`}
-                  title="여성 영어 음성으로 듣기"
-                >
-                  <span>{ui.nav.voiceFemale}</span>
-                </button>
-                <button
-                  onClick={() => setVoiceGender("male")}
-                  className={`h-8 lg:h-9 min-w-[78px] xl:min-w-[92px] px-2 rounded-lg text-xs lg:text-sm xl:text-base transition-all flex items-center justify-center whitespace-nowrap cursor-pointer border ${
-                    voiceGender === "male"
-                      ? "bg-blue-100 text-blue-800 border-blue-300 shadow-2xs"
-                      : "bg-white/80 border-amber-200/70 text-slate-600 hover:text-slate-900"
-                  }`}
-                  title="남성 영어 음성으로 듣기"
-                >
-                  <span>{ui.nav.voiceMale}</span>
-                </button>
-              </div>
-            </div>
-
             {/* My Practice Set Button — Consistent Width Across Grades */}
             <button
               onClick={() => setView("myset")}

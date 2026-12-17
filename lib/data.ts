@@ -3,9 +3,33 @@ import { grade3Vocab, GRADE3_CATEGORIES } from "@/data/grade3Vocab";
 import { GRADE3_VISUALS } from "@/data/grade3Visuals";
 import { GRADE3_EXAMPLES } from "@/data/grade3Examples";
 import { NEW_ICON_OVERRIDES } from "@/data/newIcons";
+import {
+  GRADE3_SENTENCE_PATTERNS,
+  GRADE3_PUBLISHERS,
+  GRADE3_PUBLISHER_MAP,
+} from "@/data/grade3SentencePatterns";
 // Import shared types for local use; re-export for backward compatibility
-import type { Grade, VocabWord } from "./types";
-export type { Grade, VocabWord } from "./types";
+import type {
+  Grade,
+  VocabWord,
+  PublisherId,
+  PublisherInfo,
+  TextbookLessonMatch,
+  SentenceSlotOption,
+  SentenceSlotPractice,
+  SentencePattern,
+} from "./types";
+export type {
+  Grade,
+  VocabWord,
+  PublisherId,
+  PublisherInfo,
+  TextbookLessonMatch,
+  SentenceSlotOption,
+  SentenceSlotPractice,
+  SentencePattern,
+} from "./types";
+export { GRADE3_PUBLISHERS, GRADE3_PUBLISHER_MAP };
 
 export interface CurriculumMeta {
   grade: Grade;
@@ -19,40 +43,6 @@ export interface CurriculumMeta {
     examples: string[];
   };
   keyCompetencies: string[];
-}
-
-export interface SentenceSlotOption {
-  id: string;
-  english: string;
-  korean: string;
-  emoji: string;
-  /** Full Korean translation when this chip is swapped into the frame */
-  fullKorean: string;
-}
-
-export interface SentencePattern {
-  id: string;
-  pattern: string;
-  korean: string;
-  grade: Grade;
-  curriculumCategory: string;
-  /** Guided slot-substitution builder for sample patterns (v2 expands full textbook coverage) */
-  slotPractice?: {
-    /** Sentence frame with `{slot}` marker, e.g. "Hello, I am {slot}." */
-    templateEn: string;
-    /** Base Korean frame shown before selecting a chip */
-    baseKorean: string;
-    slotLabelKo: string;
-    slotLabelBilingual: string;
-    slotLabelEn: string;
-    options: SentenceSlotOption[];
-  };
-  examples: {
-    english: string;
-    korean: string;
-    emoji: string;
-  }[];
-  teacherTip: string;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -220,59 +210,8 @@ export function getCategoryDisplay(category: string): { emoji: string; label: st
 }
 
 export const SENTENCE_PATTERNS: SentencePattern[] = [
-  // ── 3학년 핵심 패턴
-  {
-    id: "g3-p1",
-    pattern: "Hello, I am ___.",
-    korean: "안녕하세요, 저는 ~이에요.",
-    grade: 3,
-    curriculumCategory: "인사 및 자기소개",
-    slotPractice: {
-      templateEn: "Hello, I am {slot}.",
-      baseKorean: "안녕하세요, 저는 [ ___ ]이에요.",
-      slotLabelKo: "이름이나 소개 말 고르기",
-      slotLabelBilingual: "Choose a word · 단어 바꿔 넣기",
-      slotLabelEn: "Choose a word to swap in",
-      options: [
-        { id: "minho", english: "Minho", korean: "민호", emoji: "👦", fullKorean: "안녕하세요, 저는 민호예요." },
-        { id: "student", english: "a 3rd grader", korean: "3학년", emoji: "🎒", fullKorean: "안녕하세요, 저는 3학년이에요." },
-        { id: "happy", english: "happy today", korean: "오늘 행복함", emoji: "😊", fullKorean: "안녕하세요, 저는 오늘 행복해요." },
-        { id: "friend", english: "your friend", korean: "너의 친구", emoji: "🤝", fullKorean: "안녕하세요, 저는 너의 친구예요." },
-      ],
-    },
-    examples: [
-      { english: "Hello, I am Minho.", korean: "안녕하세요, 저는 민호예요.", emoji: "👦" },
-      { english: "Hello, I am a 3rd grader.", korean: "안녕하세요, 저는 3학년이에요.", emoji: "🎒" },
-      { english: "Hello, I am happy to meet you.", korean: "안녕하세요, 만나서 반가워요.", emoji: "🤝" },
-    ],
-    teacherTip: "이름이나 자신의 상태를 넣어 스스로를 자신 있게 소개해 보세요!",
-  },
-  {
-    id: "g3-p2",
-    pattern: "What is this? — It's ___.",
-    korean: "이것은 무엇인가요? — ~이에요.",
-    grade: 3,
-    curriculumCategory: "사물 묻고 답하기",
-    slotPractice: {
-      templateEn: "What is this? — It's {slot}.",
-      baseKorean: "이게 뭐예요? — [ ___ ]이에요.",
-      slotLabelKo: "물건 이름 바꿔 넣기",
-      slotLabelBilingual: "Swap an object · 물건 바꾸기",
-      slotLabelEn: "Choose an item to swap in",
-      options: [
-        { id: "pencil", english: "a pencil", korean: "연필", emoji: "✏️", fullKorean: "이게 뭐예요? — 연필이에요." },
-        { id: "eraser", english: "an eraser", korean: "지우개", emoji: "🧹", fullKorean: "이게 뭐예요? — 지우개예요." },
-        { id: "book", english: "a blue book", korean: "파란 책", emoji: "📘", fullKorean: "이게 뭐예요? — 파란 책이에요." },
-        { id: "apple", english: "an apple", korean: "사과", emoji: "🍎", fullKorean: "이게 뭐예요? — 사과예요." },
-      ],
-    },
-    examples: [
-      { english: "What is this? — It's a pencil.", korean: "이게 뭐예요? — 연필이에요.", emoji: "✏️" },
-      { english: "What is this? — It's an eraser.", korean: "이게 뭐예요? — 지우개예요.", emoji: "🧹" },
-      { english: "What is this? — It's a blue book.", korean: "이게 뭐예요? — 파란 책이에요.", emoji: "📚" },
-    ],
-    teacherTip: "모음(a, e, i, o, u)으로 시작하는 단어 앞에는 'an'을 쓰는 규칙을 익혀요!",
-  },
+  // ── 3학년 핵심 패턴 (2022 개정 8종 교과서 통합 매핑)
+  ...GRADE3_SENTENCE_PATTERNS,
 
   // ── 4학년 핵심 패턴
   {

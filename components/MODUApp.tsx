@@ -8,7 +8,7 @@ import MySetView from "./MySetView";
 import PhonicsModule from "./PhonicsModule";
 import SentencesModule from "./SentencesModule";
 import MatchingGameModule from "./MatchingGameModule";
-import { Grade, ViewId, VoiceGender, WordCollection } from "@/lib/types";
+import { Grade, ViewId, WordCollection } from "@/lib/types";
 import {
   DEFAULT_COLLECTION_ID,
   createDefaultCollection,
@@ -31,19 +31,13 @@ export default function MODUApp() {
     useState<string>(DEFAULT_COLLECTION_ID);
   const [collectionsHydrated, setCollectionsHydrated] =
     useState<boolean>(false);
-  const [voiceGender, setVoiceGender] = useState<VoiceGender>("female");
 
-  // Load saved collections & preferences from localStorage on mount
+  // Load saved collections from localStorage on mount
   useEffect(() => {
     try {
       const loaded = loadCollectionsFromStorage();
       setCollections(loaded);
       setCollectionsHydrated(true);
-
-      const savedGender = localStorage.getItem("modu-voice-gender") as VoiceGender;
-      if (savedGender === "female" || savedGender === "male") {
-        setVoiceGender(savedGender);
-      }
     } catch {
       setCollectionsHydrated(true);
     }
@@ -59,13 +53,6 @@ export default function MODUApp() {
     () => getAllCollectedWordIds(collections),
     [collections]
   );
-
-  const handleSetVoiceGender = (gender: VoiceGender) => {
-    setVoiceGender(gender);
-    try {
-      localStorage.setItem("modu-voice-gender", gender);
-    } catch {}
-  };
 
   const toggleStar = (wordId: string) => {
     setCollections((prev) =>
@@ -127,15 +114,12 @@ export default function MODUApp() {
         view={view}
         setView={setView}
         starCount={starredIds.size}
-        voiceGender={voiceGender}
-        setVoiceGender={handleSetVoiceGender}
       />
       <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
         {view === "dashboard" && (
           <Dashboard
             grade={grade}
             setView={setView}
-            voiceGender={voiceGender}
             starredIds={starredIds}
             toggleStar={toggleStar}
           />
@@ -146,7 +130,6 @@ export default function MODUApp() {
             starredIds={starredIds}
             toggleStar={toggleStar}
             setView={setView}
-            voiceGender={voiceGender}
             collections={collections}
             onToggleWordInCollection={handleToggleWordInCollection}
             onCreateCollectionWithWord={handleCreateCollectionWithWord}
@@ -157,7 +140,6 @@ export default function MODUApp() {
             starredIds={starredIds}
             toggleStar={toggleStar}
             setView={setView}
-            voiceGender={voiceGender}
             collections={collections}
             activeCollectionId={activeCollectionId}
             setActiveCollectionId={setActiveCollectionId}
@@ -168,16 +150,15 @@ export default function MODUApp() {
           />
         )}
         {view === "phonics" && (
-          <PhonicsModule grade={grade} setView={setView} voiceGender={voiceGender} />
+          <PhonicsModule grade={grade} setView={setView} />
         )}
         {view === "sentences" && (
-          <SentencesModule grade={grade} setView={setView} voiceGender={voiceGender} />
+          <SentencesModule grade={grade} setView={setView} />
         )}
         {view === "game" && (
           <MatchingGameModule
             grade={grade}
             setView={setView}
-            voiceGender={voiceGender}
             collections={collections}
             initialCollectionId={activeCollectionId}
           />

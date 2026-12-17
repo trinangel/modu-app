@@ -7,12 +7,11 @@ import {
   Sparkles,
   ChevronRight,
   Zap,
-  Volume2,
   CheckCircle2,
   Star,
   Gamepad2,
 } from "lucide-react";
-import { Grade, ViewId, VoiceGender, WordCollection } from "@/lib/types";
+import { Grade, ViewId, WordCollection } from "@/lib/types";
 import {
   DEFAULT_COLLECTION_ID,
   createDefaultCollection,
@@ -154,19 +153,13 @@ export default function Home() {
     useState<string>(DEFAULT_COLLECTION_ID);
   const [collectionsHydrated, setCollectionsHydrated] =
     useState<boolean>(false);
-  const [voiceGender, setVoiceGender] = useState<VoiceGender>("female");
 
-  // Load collections & preferences from localStorage on client mount
+  // Load collections from localStorage on client mount
   useEffect(() => {
     try {
       const loaded = loadCollectionsFromStorage();
       setCollections(loaded);
       setCollectionsHydrated(true);
-
-      const savedGender = localStorage.getItem("modu-voice-gender") as VoiceGender;
-      if (savedGender === "female" || savedGender === "male") {
-        setVoiceGender(savedGender);
-      }
     } catch {
       setCollectionsHydrated(true);
     }
@@ -183,13 +176,6 @@ export default function Home() {
     () => getAllCollectedWordIds(collections),
     [collections]
   );
-
-  const handleSetVoiceGender = (gender: VoiceGender) => {
-    setVoiceGender(gender);
-    try {
-      localStorage.setItem("modu-voice-gender", gender);
-    } catch {}
-  };
 
   // Toggles a word in the default collection (or removes from all if starred and only in default)
   const toggleStar = (wordId: string) => {
@@ -383,43 +369,6 @@ export default function Home() {
 
             {/* Right Action Cluster (Consistent Width Across Grades 3-6) */}
             <div className="flex items-center gap-2 shrink-0">
-              {/* Voice Gender Switcher with Clear Speaker + Label */}
-              <div
-                className="h-12 lg:h-14 px-2 rounded-xl bg-amber-50/80 border-2 border-amber-200/80 flex items-center gap-1.5"
-                role="group"
-                aria-label="영어 음성 선택"
-                title="영어 발음 목소리 선택 (여성 / 남성)"
-              >
-                <span className="inline-flex items-center gap-1 pl-1 pr-0.5 text-sm lg:text-base text-amber-900 whitespace-nowrap select-none">
-                  <Volume2 size={16} className="text-amber-700 shrink-0" />
-                  <span>{grade === 3 ? "음성" : "Voice"}</span>
-                </span>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    onClick={() => handleSetVoiceGender("female")}
-                    className={`modu-tactile-btn h-9 lg:h-10 min-w-[76px] xl:min-w-[88px] px-2.5 rounded-lg text-sm lg:text-base flex items-center justify-center whitespace-nowrap cursor-pointer border ${
-                      voiceGender === "female"
-                        ? "bg-rose-100 text-rose-800 border-rose-300 shadow-2xs"
-                        : "bg-white/80 border-amber-200/70 text-slate-600 hover:text-slate-900"
-                    }`}
-                    title="여성 영어 음성으로 듣기"
-                  >
-                    <span>{ui.nav.voiceFemale}</span>
-                  </button>
-                  <button
-                    onClick={() => handleSetVoiceGender("male")}
-                    className={`modu-tactile-btn h-9 lg:h-10 min-w-[76px] xl:min-w-[88px] px-2.5 rounded-lg text-sm lg:text-base flex items-center justify-center whitespace-nowrap cursor-pointer border ${
-                      voiceGender === "male"
-                        ? "bg-blue-100 text-blue-800 border-blue-300 shadow-2xs"
-                        : "bg-white/80 border-amber-200/70 text-slate-600 hover:text-slate-900"
-                    }`}
-                    title="남성 영어 음성으로 듣기"
-                  >
-                    <span>{ui.nav.voiceMale}</span>
-                  </button>
-                </div>
-              </div>
-
               {/* My Practice Set Button — Consistent Width Across Grades */}
               <button
                 onClick={() => setView("myset")}
@@ -647,7 +596,6 @@ export default function Home() {
             starredIds={starredIds}
             toggleStar={toggleStar}
             setView={setView}
-            voiceGender={voiceGender}
             collections={collections}
             onToggleWordInCollection={handleToggleWordInCollection}
             onCreateCollectionWithWord={handleCreateCollectionWithWord}
@@ -659,7 +607,6 @@ export default function Home() {
             starredIds={starredIds}
             toggleStar={toggleStar}
             setView={setView}
-            voiceGender={voiceGender}
             collections={collections}
             activeCollectionId={activeCollectionId}
             setActiveCollectionId={setActiveCollectionId}
@@ -671,18 +618,17 @@ export default function Home() {
         )}
 
         {view === "phonics" && (
-          <PhonicsModule grade={grade} setView={setView} voiceGender={voiceGender} />
+          <PhonicsModule grade={grade} setView={setView} />
         )}
 
         {view === "sentences" && (
-          <SentencesModule grade={grade} setView={setView} voiceGender={voiceGender} />
+          <SentencesModule grade={grade} setView={setView} />
         )}
 
         {view === "game" && (
           <MatchingGameModule
             grade={grade}
             setView={setView}
-            voiceGender={voiceGender}
             collections={collections}
             initialCollectionId={activeCollectionId}
           />

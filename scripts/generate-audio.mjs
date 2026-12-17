@@ -1,35 +1,44 @@
 #!/usr/bin/env node
 /**
- * Targeted ElevenLabs TTS MP3 generator for MODU vocabulary words & example sentences.
+ * MODU single-voice ElevenLabs MP3 generator (cloned voice r1f5oiDGYrQsMq2gAEdf).
  *
  * Usage:
- *   node scripts/generate-audio.mjs                                # Missing single words (both voices)
- *   node scripts/generate-audio.mjs --words=hi,pen,sit             # Overwrite specific words
- *   node scripts/generate-audio.mjs --sentences --voice=female --grade=3  # Female Grade 3 sentences
- *   node scripts/generate-audio.mjs --sentences --voice=male --grade=3    # Male Grade 3 sentences
- *   node scripts/generate-audio.mjs --phonics-slice                       # A-Z letters, chants, & 10 G3 words
- *   node scripts/generate-audio.mjs --normalize-only               # Normalize loudness without API calls
- *   node scripts/generate-audio.mjs --dry-run                      # Preview file & character counts
+ *   node scripts/generate-audio.mjs --dry-run                # Count items & characters, no API calls
+ *   node scripts/generate-audio.mjs                          # Generate every missing MP3 (skips existing)
+ *   node scripts/generate-audio.mjs --only=letters,chunks    # Only some categories
+ *   node scripts/generate-audio.mjs --words=hi,pen           # Re-generate specific vocabulary words (overwrites)
+ *   node scripts/generate-audio.mjs --force                  # Overwrite existing files
+ *   node scripts/generate-audio.mjs --normalize-only         # Loudness-normalize existing files, no API calls
  *
- * Reads ELEVENLABS_API_KEY from process.env or .env.local.
- * Words save to:     public/audio/<voice>/<word-slug>.mp3
- * Sentences save to: public/audio/sentences/<voice>/<word-slug>.mp3
+ * Categories (--only=...): words, sentences, patterns, letters, alpha-chants, rule-chants, chunks
+ *
+ * Output (all under public/audio/voice/):
+ *   words/<word-slug>.mp3          vocabulary words (G3-6) + curriculum example words
+ *   sentences/<word-slug>.mp3      example sentences, keyed by the parent word's slug
+ *   patterns/<sentence-slug>.mp3   deduplicated Grade 3 sentence-pattern phrases not already in sentences/
+ *   letters/<a-z>.mp3              A-Z letter names
+ *   alpha-chants/<a-z>.mp3         A-Z phonics chants ("aah, aah, apple")
+ *   rule-chants/<chant-slug>.mp3   curriculum ttsChant ("c, at, cat")
+ *   chunks/<chunk-slug>.mp3        isolated blending tiles ("c" is spoken as "cuh")
+ *
+ * Reads ELEVENLABS_API_KEY from process.env or .env.local (never printed).
  */
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, "..");
+const OUT_ROOT = path.join(ROOT_DIR, "public", "audio", "voice");
 
+// ── Single cloned voice ─────────────────────────────────────────────────────
+const VOICE_ID = "r1f5oiDGYrQsMq2gAEdf";
 const MODEL_ID = "eleven_multilingual_v2";
 const OUTPUT_FORMAT = "mp3_44100_128";
 
-const PREVIOUS_TEXT = "The next word on the list is:";
-const NEXT_TEXT = "That is the end of the word.";
 const VOICE_SETTINGS = {
   stability: 0.9,
   similarity_boost: 0.75,
@@ -37,9 +46,6 @@ const VOICE_SETTINGS = {
   use_speaker_boost: false,
   speed: 0.85,
 };
-
-const SENTENCE_PREVIOUS_TEXT = "Listen to the example sentence:";
-const SENTENCE_NEXT_TEXT = "Now repeat the sentence.";
 const SENTENCE_VOICE_SETTINGS = {
   stability: 0.72,
   similarity_boost: 0.75,
@@ -47,119 +53,45 @@ const SENTENCE_VOICE_SETTINGS = {
   speed: 0.92,
 };
 
-const LETTER_PREVIOUS_TEXT = "The next letter of the alphabet is:";
-const LETTER_NEXT_TEXT = "That is the name of the letter.";
-const CHANT_PREVIOUS_TEXT = "Listen to the letter sound and example word:";
-const CHANT_NEXT_TEXT = "Now repeat the sound and the word.";
-
-const PHONICS_G3_TARGET_WORDS = [
-  "bat",
-  "hen",
-  "bug",
-  "hug",
-  "mug",
-  "big",
-  "bed",
-  "bus",
-  "sun",
-  "ship",
-];
+const HINTS = {
+  word: ["The next word on the list is:", "That is the end of the word."],
+  sentence: ["Listen to the example sentence:", "Now repeat the sentence."],
+  letter: ["The next letter of the alphabet is:", "That is the name of the letter."],
+  chant: [
+    "Listen to the letter sound and example word:",
+    "Now repeat the sound and the word.",
+  ],
+  chunk: ["The next sound is:", "That is the end of the sound."],
+};
 
 const TARGET_MEAN_VOLUME_DB = -18.0;
 const PEAK_CEILING_DB = -1.5;
 
-const ALL_VOICES = [
-  { folder: "female", voiceId: "SwtXASCuhFqoUtkQNKXA" },
-  { folder: "male", voiceId: "QoTnHCdUaKqe3SXgjvRC" },
+const ALL_CATEGORIES = [
+  "words",
+  "sentences",
+  "patterns",
+  "letters",
+  "alpha-chants",
+  "rule-chants",
+  "chunks",
 ];
 
 const cliArgs = process.argv.slice(2);
 const DRY_RUN = cliArgs.includes("--dry-run");
 const FORCE = cliArgs.includes("--force");
 const NORMALIZE_ONLY = cliArgs.includes("--normalize-only");
-const SENTENCES_MODE = cliArgs.includes("--sentences");
-const PHONICS_SLICE_MODE = cliArgs.includes("--phonics-slice");
 
-/**
- * Parses `--flag=value` or `--flag value` from CLI arguments.
- */
-function parseFlagValue(args, flagName) {
-  let rawValue = null;
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg.startsWith(`${flagName}=`)) {
-      rawValue = arg.slice(flagName.length + 1);
-      break;
-    }
-    if (arg === flagName && i + 1 < args.length) {
-      rawValue = args[i + 1];
-      break;
-    }
+function parseFlagValue(flagName) {
+  for (let i = 0; i < cliArgs.length; i++) {
+    const arg = cliArgs[i];
+    if (arg.startsWith(`${flagName}=`)) return arg.slice(flagName.length + 1);
+    if (arg === flagName && i + 1 < cliArgs.length) return cliArgs[i + 1];
   }
-  return rawValue;
+  return null;
 }
 
-/**
- * Parses `--words=hi,pen,sit` or `--words hi,pen,sit` from CLI args.
- * Returns null if `--words` was not supplied.
- */
-function parseWordsFilter(args) {
-  const rawValue = parseFlagValue(args, "--words");
-  if (rawValue === null) return null;
-
-  return rawValue
-    .split(",")
-    .map((s) => ({ raw: s.trim(), slug: toWordAudioSlug(s) }))
-    .filter((entry) => entry.raw.length > 0 && entry.slug.length > 0);
-}
-
-/**
- * Parses `--voice=female` or `--voice=male` (returns filtered VOICES array).
- */
-function parseVoiceFilter(args) {
-  const rawValue = parseFlagValue(args, "--voice");
-  if (rawValue === null) return ALL_VOICES;
-
-  const requested = rawValue.trim().toLowerCase();
-  const matched = ALL_VOICES.filter((v) => v.folder === requested);
-  if (matched.length === 0) {
-    console.error(
-      `Error: Unknown --voice "${rawValue}". Expected "female" or "male".`
-    );
-    process.exit(1);
-  }
-  return matched;
-}
-
-/**
- * Parses `--grade=3` / `--grade=3,4` / `--grade=all` (returns Set<number> or null).
- */
-function parseGradeFilter(args) {
-  const rawValue = parseFlagValue(args, "--grade");
-  if (rawValue === null) return null;
-
-  const trimmed = rawValue.trim().toLowerCase();
-  if (!trimmed || trimmed === "all") return null;
-
-  const grades = new Set();
-  for (const part of trimmed.split(",")) {
-    const num = Number(part.trim());
-    if (Number.isInteger(num) && num >= 3 && num <= 6) {
-      grades.add(num);
-    } else {
-      console.error(
-        `Error: Invalid --grade value "${part}". Expected 3, 4, 5, 6, or all.`
-      );
-      process.exit(1);
-    }
-  }
-  return grades;
-}
-
-/**
- * Converts a vocabulary word/phrase into a clean lowercase filename slug.
- * Must match `toWordAudioSlug` in `utils/speech.ts`.
- */
+/** Must match `toWordAudioSlug` in `utils/speech.ts`. */
 export function toWordAudioSlug(text) {
   return text
     .trim()
@@ -169,28 +101,51 @@ export function toWordAudioSlug(text) {
     .replace(/^-+|-+$/g, "");
 }
 
-/**
- * Loads ELEVENLABS_API_KEY from process.env or `.env.local`.
- */
+/** `... hi.` for short items (<= 4 chars), `hello.` for longer ones. */
+export function formatSpokenText(text) {
+  const clean = text.trim().replace(/\.+$/, "");
+  if (!clean) return "";
+  return clean.length <= 4 ? `... ${clean}.` : `${clean}.`;
+}
+
+// ── Phonetic spellings for isolated blending chunk tiles ────────────────────
+// Key: chunk as shown on the tile. Value: what the voice should actually say.
+const CHUNK_PHONETIC = {
+  // single consonants & digraphs -> sound with a schwa so they are not read as letter names
+  b: "buh", c: "cuh", d: "duh", g: "guh", h: "huh", k: "kuh", m: "muh",
+  n: "nuh", p: "puh", r: "ruh", s: "sss", t: "tuh",
+  sh: "shh", ch: "chuh", kn: "nuh", wr: "ruh",
+  tr: "truh", gr: "gruh", st: "stuh", bl: "bluh", cl: "cluh",
+  // short vowels
+  a: "aah", e: "eh", u: "uh",
+  // vowel teams / patterns
+  ai: "ay", ee: "ee", oa: "oh", oo: "oo", ue: "oo", ow: "oh",
+  ake: "ayk", ike: "ike", ome: "ohm", ite: "ite",
+  // syllable / word chunks
+  ba: "buh", na: "nuh", ti: "tie", mu: "myoo", ro: "row", re: "ree",
+  sta: "stay", vaca: "vay-kay", ger: "gur", ter: "tur", tor: "tur",
+  tion: "shun", ture: "chur", sic: "sick", ful: "full",
+};
+
+function chunkSpokenForm(chunk) {
+  const key = chunk.toLowerCase();
+  if (CHUNK_PHONETIC[key]) return CHUNK_PHONETIC[key];
+  return /[aeiou]/.test(key) ? key : `${key}uh`;
+}
+
 function loadApiKey() {
   if (process.env.ELEVENLABS_API_KEY?.trim()) {
     return process.env.ELEVENLABS_API_KEY.trim();
   }
-
   const envPath = path.join(ROOT_DIR, ".env.local");
-  if (!fs.existsSync(envPath)) {
-    return "";
-  }
-
-  const content = fs.readFileSync(envPath, "utf8");
-  for (const rawLine of content.split(/\r?\n/)) {
+  if (!fs.existsSync(envPath)) return "";
+  for (const rawLine of fs.readFileSync(envPath, "utf8").split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || line.startsWith("#")) continue;
     const cleaned = line.startsWith("export ") ? line.slice(7).trim() : line;
     const eqIdx = cleaned.indexOf("=");
     if (eqIdx === -1) continue;
-    const key = cleaned.slice(0, eqIdx).trim();
-    if (key !== "ELEVENLABS_API_KEY") continue;
+    if (cleaned.slice(0, eqIdx).trim() !== "ELEVENLABS_API_KEY") continue;
     let value = cleaned.slice(eqIdx + 1).trim();
     if (
       (value.startsWith('"') && value.endsWith('"')) ||
@@ -200,23 +155,15 @@ function loadApiKey() {
     }
     return value.trim();
   }
-
   return "";
 }
 
-/**
- * Extracts all deduplicated vocabulary entries (word, slug, grade, exampleSentence) in MODU:
- * - Grade 3 core words from `data/grade3Vocab.ts` + `data/grade3Examples.ts`
- * - Grades 4–6 words from `lib/vocab-database.ts` (matching `lib/data.ts` `vocabularyData`)
- */
+// ── Data collection (read-only) ─────────────────────────────────────────────
 function collectVocabularyWords() {
-  const grade3Path = path.join(ROOT_DIR, "data", "grade3Vocab.ts");
-  const grade3ExamplesPath = path.join(ROOT_DIR, "data", "grade3Examples.ts");
-  const dbPath = path.join(ROOT_DIR, "lib", "vocab-database.ts");
-
-  const grade3Src = fs.readFileSync(grade3Path, "utf8");
-  const grade3ExamplesSrc = fs.readFileSync(grade3ExamplesPath, "utf8");
-  const dbSrc = fs.readFileSync(dbPath, "utf8");
+  const read = (...p) => fs.readFileSync(path.join(ROOT_DIR, ...p), "utf8");
+  const grade3Src = read("data", "grade3Vocab.ts");
+  const grade3ExamplesSrc = read("data", "grade3Examples.ts");
+  const dbSrc = read("lib", "vocab-database.ts");
 
   const g3Examples = new Map();
   for (const match of grade3ExamplesSrc.matchAll(
@@ -225,213 +172,304 @@ function collectVocabularyWords() {
     g3Examples.set(match[1], match[2].replace(/\\"/g, '"').trim());
   }
 
-  const wordsBySlug = new Map();
-
-  const registerWord = ({ rawWord, grade, exampleSentence }) => {
+  const bySlug = new Map();
+  const register = (rawWord, grade, exampleSentence) => {
     const text = rawWord.trim();
-    if (!text) return;
     const slug = toWordAudioSlug(text);
-    if (!slug) return;
-    if (!wordsBySlug.has(slug)) {
-      wordsBySlug.set(slug, {
-        text,
-        slug,
-        grade,
-        exampleSentence: (exampleSentence || "").trim(),
-      });
-    }
+    if (!text || !slug || bySlug.has(slug)) return;
+    bySlug.set(slug, {
+      text,
+      slug,
+      grade,
+      exampleSentence: (exampleSentence || "").trim(),
+    });
   };
 
-  // 1. Grade 3 core vocabulary (`data/grade3Vocab.ts` + `data/grade3Examples.ts`)
-  for (const match of grade3Src.matchAll(
+  for (const m of grade3Src.matchAll(
     /\{\s*id:\s*"(g3-\d+)",\s*english:\s*"((?:[^"\\]|\\.)*)"/g
   )) {
-    const id = match[1];
-    const word = match[2].replace(/\\"/g, '"');
-    registerWord({
-      rawWord: word,
-      grade: 3,
-      exampleSentence: g3Examples.get(id) ?? "",
-    });
+    register(m[2].replace(/\\"/g, '"'), 3, g3Examples.get(m[1]) ?? "");
   }
 
-  // 2. Grades 4–6 words from `lib/vocab-database.ts` (matches `lib/data.ts` filter)
-  for (const blockMatch of dbSrc.matchAll(/\{([^{}]*)\}/g)) {
-    const block = blockMatch[1];
-    const wordMatch = block.match(/\bword:\s*"((?:[^"\\]|\\.)*)"/);
-    const gradeMatch = block.match(/\bgrade:\s*(\d+)/);
-    if (!wordMatch || !gradeMatch) continue;
-    const grade = Number(gradeMatch[1]);
-    if (grade === 3) continue;
+  for (const block of dbSrc.matchAll(/\{([^{}]*)\}/g)) {
+    const wordMatch = block[1].match(/\bword:\s*"((?:[^"\\]|\\.)*)"/);
+    const gradeMatch = block[1].match(/\bgrade:\s*(\d+)/);
+    if (!wordMatch || !gradeMatch || Number(gradeMatch[1]) === 3) continue;
+    const exMatch = block[1].match(/\bexampleSentence:\s*"((?:[^"\\]|\\.)*)"/);
+    register(
+      wordMatch[1].replace(/\\"/g, '"'),
+      Number(gradeMatch[1]),
+      exMatch ? exMatch[1].replace(/\\"/g, '"') : ""
+    );
+  }
+  return [...bySlug.values()];
+}
 
-    const exMatch = block.match(/\bexampleSentence:\s*"((?:[^"\\]|\\.)*)"/);
-    registerWord({
-      rawWord: wordMatch[1].replace(/\\"/g, '"'),
-      grade,
-      exampleSentence: exMatch ? exMatch[1].replace(/\\"/g, '"') : "",
-    });
+function collectPhonics() {
+  const phonicsModuleSrc = fs.readFileSync(
+    path.join(ROOT_DIR, "components", "PhonicsModule.tsx"),
+    "utf8"
+  );
+  const curriculumSrc = fs.readFileSync(
+    path.join(ROOT_DIR, "data", "gradePhonicsCurriculum.ts"),
+    "utf8"
+  );
+
+  const chantByLetter = new Map();
+  for (const m of phonicsModuleSrc.matchAll(
+    /([A-Z]):\s*\{[^}]*chantTts:\s*"([^"]+)"/g
+  )) {
+    chantByLetter.set(m[1], m[2].trim());
+  }
+  if (chantByLetter.size !== 26) {
+    throw new Error(
+      `Expected 26 alphabet chants in PhonicsModule.tsx, found ${chantByLetter.size}.`
+    );
   }
 
-  return Array.from(wordsBySlug.values());
+  const examples = [];
+  for (const blk of curriculumSrc.split(/\r?\n  \{\r?\n    id:\s*"/).slice(1)) {
+    for (const em of blk.matchAll(
+      /\{\s*word:\s*"([^"]+)",\s*chunks:\s*\[([^\]]+)\][^}]*ttsChant:\s*"([^"]+)"\s*\}/g
+    )) {
+      examples.push({
+        word: em[1],
+        chunks: [...em[2].matchAll(/"([^"]+)"/g)].map((x) =>
+          x[1].replace(/[_·]/g, "")
+        ),
+        chant: em[3],
+      });
+    }
+  }
+  if (examples.length === 0) {
+    throw new Error("No curriculum examples parsed from gradePhonicsCurriculum.ts.");
+  }
+  return { chantByLetter, examples };
 }
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function collectGrade3PatternSentences(existingVocabSentenceKeys, extraSentences = []) {
+  const srcPath = path.join(ROOT_DIR, "data", "grade3SentencePatterns.ts");
+  if (!fs.existsSync(srcPath)) return { sentences: [], reusedFromVocab: [] };
+  const src = fs.readFileSync(srcPath, "utf8");
+
+  const candidates = [];
+  const push = (raw) => {
+    const clean = raw.replace(/\\"/g, '"').trim().replace(/\s+/g, " ");
+    if (clean) candidates.push(clean);
+  };
+
+  for (const m of src.matchAll(/canonicalSentences:\s*\[([^\]]*)\]/g)) {
+    for (const s of m[1].matchAll(/"((?:[^"\\]|\\.)*)"/g)) push(s[1]);
+  }
+  for (const m of src.matchAll(/spokenSentence:\s*"((?:[^"\\]|\\.)*)"/g)) {
+    push(m[1]);
+  }
+  for (const m of src.matchAll(/examples:\s*\[([\s\S]*?)\],\s*\r?\n\s*teacherTip:/g)) {
+    for (const e of m[1].matchAll(/english:\s*"((?:[^"\\]|\\.)*)"/g)) push(e[1]);
+  }
+  for (const m of src.matchAll(
+    /templateEn:\s*"((?:[^"\\]|\\.)*)"[\s\S]*?options:\s*\[([\s\S]*?)\]/g
+  )) {
+    const tpl = m[1].replace(/\\"/g, '"');
+    for (const opt of m[2].matchAll(/\{\s*id:[^}]*?english:\s*"((?:[^"\\]|\\.)*)"/g)) {
+      push(tpl.replace("{slot}", opt[1].replace(/\\"/g, '"')));
+    }
+  }
+
+  const bySlug = new Map();
+  for (const s of extraSentences) push(s);
+  const reusedFromVocab = [];
+  const reusedSet = new Set();
+
+  for (const sentence of candidates) {
+    const key = sentence.toLowerCase();
+    if (existingVocabSentenceKeys.has(key)) {
+      if (!reusedSet.has(key)) {
+        reusedSet.add(key);
+        reusedFromVocab.push(sentence);
+      }
+      continue;
+    }
+    const slug = toWordAudioSlug(sentence);
+    if (!slug || bySlug.has(slug)) continue;
+    bySlug.set(slug, { slug, text: sentence });
+  }
+
+  return { sentences: [...bySlug.values()], reusedFromVocab };
 }
 
-/**
- * Formats the TTS prompt text so tiny words (<= 4 chars, e.g. "hi", "bye")
- * get a brief breath pause before speaking while longer words end cleanly.
- */
-export function formatSpokenText(text) {
-  const clean = text.trim().replace(/\.+$/, "");
-  if (!clean) return "";
-  return clean.length <= 4 ? `... ${clean}.` : `${clean}.`;
+async function collectTextbookAudio() {
+  const load = (file) =>
+    import(pathToFileURL(path.join(ROOT_DIR, "data", file)).href);
+  const tb = await load("grade3Textbooks.ts");
+  const pat = await load("grade3SentencePatterns.ts");
+  const words = new Map(); // slug -> text
+  const sentences = [];
+
+  for (const l of tb.GRADE3_TEXTBOOK_LESSONS) {
+    for (const w of tb.getLessonSpeakableWords(l)) words.set(toWordAudioSlug(w), w);
+    for (const s of tb.getLessonSentences(l)) sentences.push(s);
+  }
+  // Per-textbook-lesson slot sentences (must mirror SentencesModule: >= 2 options)
+  for (const p of pat.GRADE3_SENTENCE_PATTERNS) {
+    for (const m of p.textbookMatches ?? []) {
+      const l = tb.findTextbookLesson(m.publisherId, m.lessonOrder);
+      if (!l) continue;
+      const sp = m.slotPractice ?? p.slotPractice;
+      if (!sp) continue;
+      const kind = tb.slotKindFor(p.id, sp.templateEn);
+      if (!kind) continue;
+      const opts = tb.getLessonSlotWords(kind, l);
+      if (opts.length < 2) continue;
+      for (const o of opts) sentences.push(sp.templateEn.replace("{slot}", o.english));
+    }
+  }
+  return { words, sentences, lessonCount: tb.GRADE3_TEXTBOOK_LESSONS.length };
 }
 
-/**
- * Resolves a usable ffmpeg binary from `ffmpeg-static` or system PATH.
- */
+let REUSED_FROM_VOCAB = [];
+
+async function buildTasks() {
+  const vocab = collectVocabularyWords();
+  const existingVocabSentenceKeys = new Set(
+    vocab
+      .map((v) => v.exampleSentence?.trim().replace(/\s+/g, " ").toLowerCase())
+      .filter(Boolean)
+  );
+  const textbook = await collectTextbookAudio();
+  const { sentences: patternSentences, reusedFromVocab } =
+    collectGrade3PatternSentences(existingVocabSentenceKeys, textbook.sentences);
+  REUSED_FROM_VOCAB = reusedFromVocab;
+  const { chantByLetter, examples } = collectPhonics();
+  const tasks = [];
+  const seen = new Set();
+
+  const add = (category, slug, spoken, hints, settings, label) => {
+    const key = `${category}/${slug}`;
+    if (!slug || !spoken || seen.has(key)) return;
+    seen.add(key);
+    tasks.push({
+      category,
+      slug,
+      spokenText: spoken,
+      previousText: hints[0],
+      nextText: hints[1],
+      voiceSettings: settings,
+      label,
+      outPath: path.join(OUT_ROOT, category, `${slug}.mp3`),
+    });
+  };
+
+  // words: vocabulary first, then curriculum example words not already a vocab word
+  for (const v of vocab) {
+    add("words", v.slug, formatSpokenText(v.text), HINTS.word, VOICE_SETTINGS, v.text);
+  }
+  for (const e of examples) {
+    add("words", toWordAudioSlug(e.word), formatSpokenText(e.word), HINTS.word, VOICE_SETTINGS, e.word);
+  }
+  // Grade 3 textbook key words share the same single `words/` bank (deduplicated by slug)
+  for (const [slug, text] of textbook.words) {
+    add("words", slug, formatSpokenText(text), HINTS.word, VOICE_SETTINGS, text);
+  }
+
+  for (const v of vocab) {
+    if (!v.exampleSentence) continue;
+    add("sentences", v.slug, v.exampleSentence, HINTS.sentence, SENTENCE_VOICE_SETTINGS, `${v.slug}: "${v.exampleSentence}"`);
+  }
+
+  for (const p of patternSentences) {
+    add("patterns", p.slug, p.text, HINTS.sentence, SENTENCE_VOICE_SETTINGS, p.text);
+  }
+
+  for (const letter of "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
+    add("letters", letter.toLowerCase(), formatSpokenText(letter), HINTS.letter, VOICE_SETTINGS, `letter ${letter}`);
+  }
+  for (const [letter, chant] of chantByLetter) {
+    add("alpha-chants", letter.toLowerCase(), formatSpokenText(chant), HINTS.chant, VOICE_SETTINGS, `chant ${letter}: ${chant}`);
+  }
+
+  for (const e of examples) {
+    add("rule-chants", toWordAudioSlug(e.chant), formatSpokenText(e.chant), HINTS.chant, VOICE_SETTINGS, `rule chant: ${e.chant}`);
+  }
+
+  for (const e of examples) {
+    for (const chunk of e.chunks) {
+      const spoken = chunkSpokenForm(chunk);
+      add("chunks", toWordAudioSlug(chunk), formatSpokenText(spoken), HINTS.chunk, VOICE_SETTINGS, `chunk "${chunk}" -> "${spoken}"`);
+    }
+  }
+  return tasks;
+}
+
+// ── ffmpeg loudness normalization ───────────────────────────────────────────
 async function resolveFfmpegPath() {
   try {
     const mod = await import("ffmpeg-static");
     const binPath = mod?.default;
-    if (typeof binPath === "string" && fs.existsSync(binPath)) {
-      return binPath;
-    }
+    if (typeof binPath === "string" && fs.existsSync(binPath)) return binPath;
   } catch {
-    // Fall back to system ffmpeg
+    // fall back to system ffmpeg
   }
-
   try {
-    const check = spawnSync("ffmpeg", ["-version"], {
-      stdio: "ignore",
-      windowsHide: true,
-    });
-    if (check.status === 0) {
-      return "ffmpeg";
-    }
+    const check = spawnSync("ffmpeg", ["-version"], { stdio: "ignore", windowsHide: true });
+    if (check.status === 0) return "ffmpeg";
   } catch {
-    // Ignore
+    // ignore
   }
-
   return null;
 }
 
-/**
- * Normalizes an MP3 clip to consistent loudness (-18.0 dB mean RMS, peak-limited to -1.5 dB)
- * using two-step volumedetect + fixed gain + alimiter so tiny ~0.6s clips stay natural.
- */
 function normalizeMp3Loudness(ffmpegPath, filePath) {
   if (!ffmpegPath || !fs.existsSync(filePath)) {
     return { normalized: false, reason: "missing-ffmpeg-or-file" };
   }
-
   const nullSink = process.platform === "win32" ? "NUL" : "/dev/null";
   const detect = spawnSync(
     ffmpegPath,
     ["-hide_banner", "-i", filePath, "-af", "volumedetect", "-f", "null", nullSink],
     { encoding: "utf8", windowsHide: true }
   );
-
   if (detect.status !== 0) {
-    return {
-      normalized: false,
-      reason: `volumedetect exited ${detect.status}`,
-    };
+    return { normalized: false, reason: `volumedetect exited ${detect.status}` };
   }
-
   const stderr = detect.stderr || "";
   const meanMatch = stderr.match(/mean_volume:\s*([-+]?\d+(?:\.\d+)?)\s*dB/);
   const maxMatch = stderr.match(/max_volume:\s*([-+]?\d+(?:\.\d+)?)\s*dB/);
-  if (!meanMatch || !maxMatch) {
-    return { normalized: false, reason: "missing volume metrics" };
-  }
+  if (!meanMatch || !maxMatch) return { normalized: false, reason: "missing volume metrics" };
 
   const meanVolume = Number(meanMatch[1]);
   const maxVolume = Number(maxMatch[1]);
-  if (!Number.isFinite(meanVolume) || !Number.isFinite(maxVolume)) {
-    return { normalized: false, reason: "non-finite volume metrics" };
-  }
-
   let gainDb = TARGET_MEAN_VOLUME_DB - meanVolume;
   gainDb = Math.max(-18, Math.min(18, gainDb));
   const maxAllowedGain = PEAK_CEILING_DB + 3 - maxVolume;
-  if (gainDb > maxAllowedGain) {
-    gainDb = maxAllowedGain;
-  }
+  if (gainDb > maxAllowedGain) gainDb = maxAllowedGain;
 
   const tmpPath = `${filePath}.norm.mp3`;
   try {
     const filterChain = `volume=${gainDb.toFixed(2)}dB,alimiter=limit=-1.5dB:attack=5:release=50`;
     const render = spawnSync(
       ffmpegPath,
-      [
-        "-y",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-i",
-        filePath,
-        "-af",
-        filterChain,
-        "-ar",
-        "44100",
-        "-b:a",
-        "128k",
-        tmpPath,
-      ],
+      ["-y", "-hide_banner", "-loglevel", "error", "-i", filePath, "-af", filterChain, "-ar", "44100", "-b:a", "128k", tmpPath],
       { encoding: "utf8", windowsHide: true }
     );
-
-    if (
-      render.status !== 0 ||
-      !fs.existsSync(tmpPath) ||
-      fs.statSync(tmpPath).size === 0
-    ) {
+    if (render.status !== 0 || !fs.existsSync(tmpPath) || fs.statSync(tmpPath).size === 0) {
       if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-      return {
-        normalized: false,
-        reason: render.stderr?.trim() || `ffmpeg exited ${render.status}`,
-      };
+      return { normalized: false, reason: render.stderr?.trim() || `ffmpeg exited ${render.status}` };
     }
-
     fs.renameSync(tmpPath, filePath);
-    return {
-      normalized: true,
-      gainDb: Number(gainDb.toFixed(2)),
-      meanBefore: meanVolume,
-      maxBefore: maxVolume,
-    };
+    return { normalized: true, gainDb: Number(gainDb.toFixed(2)), meanBefore: meanVolume };
   } catch (err) {
     if (fs.existsSync(tmpPath)) {
-      try {
-        fs.unlinkSync(tmpPath);
-      } catch {}
+      try { fs.unlinkSync(tmpPath); } catch {}
     }
-    return {
-      normalized: false,
-      reason: err instanceof Error ? err.message : String(err),
-    };
+    return { normalized: false, reason: err instanceof Error ? err.message : String(err) };
   }
 }
 
-/**
- * Calls ElevenLabs TTS API for a word or example sentence with gentle retry on 429/5xx.
- */
-async function synthesizeSpeech({
-  apiKey,
-  voiceId,
-  spokenText,
-  previousText,
-  nextText,
-  voiceSettings,
-  label,
-}) {
-  const url = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(
-    voiceId
-  )}?output_format=${OUTPUT_FORMAT}`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+async function synthesizeSpeech({ apiKey, task }) {
+  const url = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(VOICE_ID)}?output_format=${OUTPUT_FORMAT}`;
   const maxAttempts = 4;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const res = await fetch(url, {
@@ -442,540 +480,162 @@ async function synthesizeSpeech({
         Accept: "audio/mpeg",
       },
       body: JSON.stringify({
-        text: spokenText,
+        text: task.spokenText,
         model_id: MODEL_ID,
-        previous_text: previousText,
-        next_text: nextText,
-        voice_settings: voiceSettings,
+        previous_text: task.previousText,
+        next_text: task.nextText,
+        voice_settings: task.voiceSettings,
       }),
     });
-
     if (res.ok) {
-      const arrayBuf = await res.arrayBuffer();
-      const buf = Buffer.from(arrayBuf);
-      if (buf.length === 0) {
-        throw new Error(`Received empty audio buffer for "${label}".`);
-      }
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length === 0) throw new Error(`Empty audio buffer for "${task.label}".`);
       return buf;
     }
-
     const errText = await res.text().catch(() => "");
     const retryable = res.status === 429 || res.status >= 500;
     if (retryable && attempt < maxAttempts) {
       const waitMs = 1500 * attempt;
-      console.warn(
-        `  [Retry ${attempt}/${maxAttempts - 1}] HTTP ${res.status} for "${label}" — waiting ${waitMs}ms...`
-      );
+      console.warn(`  [Retry ${attempt}/${maxAttempts - 1}] HTTP ${res.status} for "${task.label}" — waiting ${waitMs}ms...`);
       await sleep(waitMs);
       continue;
     }
-
-    throw new Error(
-      `ElevenLabs API error (HTTP ${res.status}) for "${label}": ${errText.slice(0, 300)}`
-    );
+    throw new Error(`ElevenLabs API error (HTTP ${res.status}) for "${task.label}": ${errText.slice(0, 300)}`);
   }
-
-  throw new Error(`Failed to synthesize "${label}" after retries.`);
-}
-
-function getOutputDir(voiceFolder) {
-  return SENTENCES_MODE
-    ? path.join(ROOT_DIR, "public", "audio", "sentences", voiceFolder)
-    : path.join(ROOT_DIR, "public", "audio", voiceFolder);
-}
-
-/**
- * Builds the 62-item vertical-slice phonics list per voice (read-only from app files):
- * - 26 A–Z letter names (`public/audio/phonics/letters/<voice>/<slug>.mp3`)
- * - 26 A–Z phonics chants (`public/audio/phonics/chants/<voice>/<slug>.mp3`)
- * - 10 missing Grade 3 curriculum words (`public/audio/<voice>/<word-slug>.mp3`)
- */
-function collectPhonicsVerticalSlice() {
-  const phonicsModulePath = path.join(
-    ROOT_DIR,
-    "components",
-    "PhonicsModule.tsx"
-  );
-  const curriculumPath = path.join(
-    ROOT_DIR,
-    "data",
-    "gradePhonicsCurriculum.ts"
-  );
-
-  const phonicsModuleSrc = fs.readFileSync(phonicsModulePath, "utf8");
-  const curriculumSrc = fs.readFileSync(curriculumPath, "utf8");
-
-  const tasks = [];
-  const chantsByLetter = new Map();
-
-  for (const match of phonicsModuleSrc.matchAll(
-    /([A-Z]):\s*\{[^}]*chantTts:\s*"([^"]+)"/g
-  )) {
-    chantsByLetter.set(match[1], match[2].trim());
-  }
-
-  const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
-  if (chantsByLetter.size !== 26) {
-    throw new Error(
-      `Expected 26 alphabet chants in PhonicsModule.tsx, found ${chantsByLetter.size}.`
-    );
-  }
-
-  for (const letter of letters) {
-    const slug = letter.toLowerCase();
-    tasks.push({
-      kind: "letter",
-      slug,
-      spokenText: formatSpokenText(letter.toUpperCase()),
-      previousText: LETTER_PREVIOUS_TEXT,
-      nextText: LETTER_NEXT_TEXT,
-      voiceSettings: VOICE_SETTINGS,
-      label: `letter ${letter}`,
-      getOutDir: (voiceFolder) =>
-        path.join(ROOT_DIR, "public", "audio", "phonics", "letters", voiceFolder),
-    });
-  }
-
-  for (const letter of letters) {
-    const slug = letter.toLowerCase();
-    const chantTts = chantsByLetter.get(letter);
-    tasks.push({
-      kind: "chant",
-      slug,
-      spokenText: formatSpokenText(chantTts),
-      previousText: CHANT_PREVIOUS_TEXT,
-      nextText: CHANT_NEXT_TEXT,
-      voiceSettings: VOICE_SETTINGS,
-      label: `chant ${letter} (${chantTts})`,
-      getOutDir: (voiceFolder) =>
-        path.join(ROOT_DIR, "public", "audio", "phonics", "chants", voiceFolder),
-    });
-  }
-
-  const g3WordsPresent = new Set();
-  for (const m of curriculumSrc.matchAll(/\{\s*word:\s*"([^"]+)"/g)) {
-    g3WordsPresent.add(m[1].trim().toLowerCase());
-  }
-
-  for (const word of PHONICS_G3_TARGET_WORDS) {
-    if (!g3WordsPresent.has(word.toLowerCase())) {
-      throw new Error(
-        `Target Grade 3 phonics word "${word}" not found in data/gradePhonicsCurriculum.ts.`
-      );
-    }
-    const slug = toWordAudioSlug(word);
-    tasks.push({
-      kind: "g3-word",
-      slug,
-      spokenText: formatSpokenText(word),
-      previousText: PREVIOUS_TEXT,
-      nextText: NEXT_TEXT,
-      voiceSettings: VOICE_SETTINGS,
-      label: `g3 word "${word}"`,
-      getOutDir: (voiceFolder) =>
-        path.join(ROOT_DIR, "public", "audio", voiceFolder),
-    });
-  }
-
-  return tasks;
-}
-
-function getSpokenPayload(entry) {
-  if (SENTENCES_MODE) {
-    return {
-      spokenText: entry.exampleSentence.trim(),
-      previousText: SENTENCE_PREVIOUS_TEXT,
-      nextText: SENTENCE_NEXT_TEXT,
-      voiceSettings: SENTENCE_VOICE_SETTINGS,
-      label: `${entry.slug} ("${entry.exampleSentence.trim()}")`,
-    };
-  }
-  return {
-    spokenText: formatSpokenText(entry.text),
-    previousText: PREVIOUS_TEXT,
-    nextText: NEXT_TEXT,
-    voiceSettings: VOICE_SETTINGS,
-    label: entry.text,
-  };
-}
-
-async function runPhonicsSliceMode(selectedVoices, ffmpegPath) {
-  const tasks = collectPhonicsVerticalSlice();
-  const shouldOverwrite = FORCE;
-  const modeLabel = NORMALIZE_ONLY
-    ? "normalize-only"
-    : FORCE
-      ? "force-overwrite"
-      : "skip-existing";
-
-  console.log(
-    `Selected phonics vertical slice: ${tasks.length} items per voice (26 A-Z letters + 26 A-Z chants + ${PHONICS_G3_TARGET_WORDS.length} G3 words) | model: ${MODEL_ID} | voices: ${selectedVoices.map((v) => v.folder).join("+")} | mode: ${modeLabel}.`
-  );
-  console.log(
-    `Loudness normalization: ${ffmpegPath ? `enabled (${ffmpegPath})` : "WARNING: ffmpeg not found — skipping normalization"}`
-  );
-
-  if (DRY_RUN) {
-    let existingSkipCount = 0;
-    let toProcessCount = 0;
-    let estimatedChars = 0;
-    for (const voice of selectedVoices) {
-      for (const task of tasks) {
-        const outFile = path.join(task.getOutDir(voice.folder), `${task.slug}.mp3`);
-        const exists = fs.existsSync(outFile) && fs.statSync(outFile).size > 0;
-        if (NORMALIZE_ONLY) {
-          if (exists) toProcessCount++;
-          else existingSkipCount++;
-        } else if (!shouldOverwrite && exists) {
-          existingSkipCount++;
-        } else {
-          toProcessCount++;
-          estimatedChars += task.spokenText.length;
-        }
-      }
-    }
-    console.log(
-      `[Dry Run] Total files: ${tasks.length * selectedVoices.length} | Skipped: ${existingSkipCount} | To process: ${toProcessCount} | Estimated characters: ${estimatedChars}`
-    );
-    return;
-  }
-
-  if (NORMALIZE_ONLY) {
-    if (!ffmpegPath) {
-      console.error("Error: Cannot run --normalize-only without ffmpeg.");
-      process.exit(1);
-    }
-    let normalized = 0;
-    let missing = 0;
-    let failed = 0;
-    for (const voice of selectedVoices) {
-      for (const task of tasks) {
-        const outPath = path.join(task.getOutDir(voice.folder), `${task.slug}.mp3`);
-        if (!fs.existsSync(outPath) || fs.statSync(outPath).size === 0) {
-          missing++;
-          continue;
-        }
-        const norm = normalizeMp3Loudness(ffmpegPath, outPath);
-        if (norm.normalized) {
-          normalized++;
-        } else {
-          failed++;
-          console.error(
-            `FAILED normalizing ${path.relative(ROOT_DIR, outPath)}: ${norm.reason}`
-          );
-        }
-      }
-    }
-    console.log(
-      `\nNormalize-only done! Normalized: ${normalized} | Missing: ${missing} | Failed: ${failed}`
-    );
-    if (failed > 0) process.exitCode = 1;
-    return;
-  }
-
-  const apiKey = loadApiKey();
-  if (!apiKey) {
-    console.error(
-      "Error: ELEVENLABS_API_KEY not found in process.env or .env.local."
-    );
-    process.exit(1);
-  }
-
-  let generated = 0;
-  let normalized = 0;
-  let skipped = 0;
-  let failed = 0;
-  let charactersSent = 0;
-  const totalTasks = tasks.length * selectedVoices.length;
-  let completed = 0;
-
-  for (const voice of selectedVoices) {
-    console.log(
-      `\n=== Generating ${voice.folder} phonics vertical slice (${voice.voiceId}) ===`
-    );
-
-    for (const task of tasks) {
-      completed++;
-      const outDir = task.getOutDir(voice.folder);
-      fs.mkdirSync(outDir, { recursive: true });
-      const outPath = path.join(outDir, `${task.slug}.mp3`);
-
-      if (
-        !shouldOverwrite &&
-        fs.existsSync(outPath) &&
-        fs.statSync(outPath).size > 0
-      ) {
-        skipped++;
-        continue;
-      }
-
-      try {
-        const mp3Buffer = await synthesizeSpeech({
-          apiKey,
-          voiceId: voice.voiceId,
-          spokenText: task.spokenText,
-          previousText: task.previousText,
-          nextText: task.nextText,
-          voiceSettings: task.voiceSettings,
-          label: task.label,
-        });
-        charactersSent += task.spokenText.length;
-        fs.writeFileSync(outPath, mp3Buffer);
-        generated++;
-
-        let normSuffix = "";
-        if (ffmpegPath) {
-          const norm = normalizeMp3Loudness(ffmpegPath, outPath);
-          if (norm.normalized) {
-            normalized++;
-            const finalBytes = fs.statSync(outPath).size;
-            normSuffix = ` [norm ${norm.meanBefore.toFixed(1)}dB -> ${TARGET_MEAN_VOLUME_DB}dB (${norm.gainDb >= 0 ? "+" : ""}${norm.gainDb}dB), ${finalBytes} bytes]`;
-          } else {
-            normSuffix = ` [norm skipped: ${norm.reason}]`;
-          }
-        }
-
-        console.log(
-          `[${completed}/${totalTasks}] Saved ${path.relative(ROOT_DIR, outPath)} (${mp3Buffer.length} bytes, ${task.spokenText.length} chars)${normSuffix}`
-        );
-        await sleep(120);
-      } catch (err) {
-        failed++;
-        console.error(
-          `[${completed}/${totalTasks}] FAILED ${path.relative(ROOT_DIR, outPath)}:`,
-          err instanceof Error ? err.message : err
-        );
-      }
-    }
-  }
-
-  console.log(
-    `\nDone! Generated: ${generated} | Normalized: ${normalized} | Skipped (already existed): ${skipped} | Failed: ${failed} | Characters sent: ${charactersSent}`
-  );
-  if (failed > 0) {
-    process.exitCode = 1;
-  }
+  throw new Error(`Failed to synthesize "${task.label}" after retries.`);
 }
 
 async function main() {
-  const selectedVoices = parseVoiceFilter(cliArgs);
-  const ffmpegPath = await resolveFfmpegPath();
+  let tasks = await buildTasks();
 
-  if (PHONICS_SLICE_MODE) {
-    await runPhonicsSliceMode(selectedVoices, ffmpegPath);
-    return;
-  }
-
-  const allEntries = collectVocabularyWords();
-  const wordsFilter = parseWordsFilter(cliArgs);
-  const gradeFilter = parseGradeFilter(cliArgs);
-
-  let items = allEntries;
-
-  if (SENTENCES_MODE) {
-    items = items.filter((w) => w.exampleSentence.length > 0);
-  }
-
-  if (gradeFilter !== null) {
-    items = items.filter((w) => gradeFilter.has(w.grade));
-  }
-
-  if (wordsFilter !== null) {
-    const targetSlugs = new Set(wordsFilter.map((w) => w.slug));
-    const availableSlugs = new Set(items.map((w) => w.slug));
-
-    for (const entry of wordsFilter) {
-      if (!availableSlugs.has(entry.slug)) {
-        console.warn(
-          `Warning: "${entry.raw}" (slug "${entry.slug}") was not found in the selected dataset.`
-        );
+  const onlyRaw = parseFlagValue("--only");
+  if (onlyRaw) {
+    const wanted = new Set(onlyRaw.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean));
+    for (const c of wanted) {
+      if (!ALL_CATEGORIES.includes(c)) {
+        console.error(`Error: unknown category "${c}". Expected: ${ALL_CATEGORIES.join(", ")}`);
+        process.exit(1);
       }
     }
-
-    items = items.filter((w) => targetSlugs.has(w.slug));
+    tasks = tasks.filter((t) => wanted.has(t.category));
   }
 
-  if (items.length === 0) {
-    console.error("Error: No matching vocabulary entries found to process.");
+  const wordsRaw = parseFlagValue("--words");
+  let overwriteSlugs = null;
+  if (wordsRaw !== null) {
+    overwriteSlugs = new Set(wordsRaw.split(",").map((s) => toWordAudioSlug(s)).filter(Boolean));
+    tasks = tasks.filter((t) => t.category === "words" && overwriteSlugs.has(t.slug));
+  }
+
+  if (tasks.length === 0) {
+    console.error("Error: no matching audio items.");
     process.exit(1);
   }
 
-  // Explicit --words targets or --force will overwrite existing MP3 files
-  const shouldOverwrite = FORCE || wordsFilter !== null;
-  const modeLabel = NORMALIZE_ONLY
-    ? "normalize-only"
-    : FORCE
-      ? "force-overwrite"
-      : wordsFilter !== null
-        ? "targeted-overwrite"
-        : "skip-existing";
+  const ffmpegPath = await resolveFfmpegPath();
+  const shouldOverwrite = (t) => FORCE || (overwriteSlugs !== null && overwriteSlugs.has(t.slug));
+  const exists = (t) => fs.existsSync(t.outPath) && fs.statSync(t.outPath).size > 0;
 
-  console.log(
-    `Selected ${items.length} ${SENTENCES_MODE ? "example sentence(s)" : "vocabulary word(s)"} out of ${allEntries.length} total (model: ${MODEL_ID}, voices: ${selectedVoices.map((v) => v.folder).join("+")}, mode: ${modeLabel}).`
-  );
-  console.log(
-    `Output target: ${SENTENCES_MODE ? "public/audio/sentences/<voice>/<word-slug>.mp3" : "public/audio/<voice>/<word-slug>.mp3"}`
-  );
-  console.log(
-    `Loudness normalization: ${ffmpegPath ? `enabled (${ffmpegPath})` : "WARNING: ffmpeg not found — skipping normalization"}`
-  );
+  console.log(`Voice: ${VOICE_ID} | model: ${MODEL_ID} | output: public/audio/voice/<category>/<slug>.mp3`);
+  console.log(`Loudness normalization: ${ffmpegPath ? "enabled" : "WARNING: ffmpeg not found — skipping"}`);
 
-  if (SENTENCES_MODE) {
-    const sampleSentences = items
-      .slice(0, 4)
-      .map((w) => `${w.slug}.mp3 -> "${w.exampleSentence}"`);
-    console.log(`Sample sentence prompts: ${sampleSentences.join(" | ")}`);
-  } else {
-    const shortSamples = items
-      .filter((w) => w.text.trim().length <= 4)
-      .slice(0, 6)
-      .map((w) => `"${w.text}" -> "${formatSpokenText(w.text)}"`);
-    if (shortSamples.length > 0) {
-      console.log(`Sample short-word prompts: ${shortSamples.join(", ")}`);
+  // Per-category summary
+  const summary = new Map();
+  for (const t of tasks) {
+    const s = summary.get(t.category) ?? { items: 0, chars: 0, missing: 0, missingChars: 0 };
+    s.items++;
+    s.chars += t.spokenText.length;
+    if (!exists(t) || shouldOverwrite(t)) {
+      s.missing++;
+      s.missingChars += t.spokenText.length;
     }
+    summary.set(t.category, s);
   }
+  let totalItems = 0, totalChars = 0, totalMissing = 0, totalMissingChars = 0;
+  for (const [cat, s] of summary) {
+    console.log(`  ${cat.padEnd(13)} items=${String(s.items).padStart(4)} chars=${String(s.chars).padStart(6)} | to generate=${String(s.missing).padStart(4)} chars=${String(s.missingChars).padStart(6)}`);
+    totalItems += s.items; totalChars += s.chars; totalMissing += s.missing; totalMissingChars += s.missingChars;
+  }
+  console.log(`  TOTAL         items=${totalItems} chars=${totalChars} | to generate=${totalMissing} chars=${totalMissingChars}`);
 
   if (DRY_RUN) {
-    let existingSkipCount = 0;
-    let toProcessCount = 0;
-    let estimatedChars = 0;
-    for (const voice of selectedVoices) {
-      const outDir = getOutputDir(voice.folder);
-      for (const entry of items) {
-        const outFile = path.join(outDir, `${entry.slug}.mp3`);
-        const exists = fs.existsSync(outFile) && fs.statSync(outFile).size > 0;
-        if (NORMALIZE_ONLY) {
-          if (exists) toProcessCount++;
-          else existingSkipCount++;
-        } else if (!shouldOverwrite && exists) {
-          existingSkipCount++;
-        } else {
-          toProcessCount++;
-          estimatedChars += getSpokenPayload(entry).spokenText.length;
-        }
-      }
-    }
+    const pending = tasks.filter((t) => !exists(t) || shouldOverwrite(t));
+    const pendingWords = pending.filter((t) => t.category === "words");
+    const pendingPatterns = pending.filter((t) => t.category === "patterns");
     console.log(
-      `[Dry Run] Total files: ${items.length * selectedVoices.length} | Skipped: ${existingSkipCount} | To process: ${toProcessCount} | Estimated characters: ${estimatedChars}`
+      `\nReused from existing vocabulary sentences/ (${REUSED_FROM_VOCAB.length}): ${REUSED_FROM_VOCAB.join(" | ")}`
     );
+    console.log(
+      `\nBrand-new unique WORDS needing audio: ${pendingWords.length} (${pendingWords.reduce((n, t) => n + t.spokenText.length, 0)} chars)`
+    );
+    console.log(pendingWords.map((t) => t.label).join(", "));
+    console.log(
+      `\nBrand-new unique SENTENCES (patterns/) needing audio: ${pendingPatterns.length} (${pendingPatterns.reduce((n, t) => n + t.spokenText.length, 0)} chars)`
+    );
+    const listOut = parseFlagValue("--list-out");
+    if (listOut) {
+      const lines = [
+        `# Pending audio (voice ${VOICE_ID}) — ${pending.length} items`,
+        ...pending.map(
+          (t) => `${t.category}/${t.slug}.mp3\t${t.spokenText.length}\t${t.spokenText}`
+        ),
+      ];
+      fs.writeFileSync(listOut, lines.join("\n"), "utf8");
+      console.log(`\nFull pending list written to: ${listOut}`);
+    } else {
+      pendingPatterns.forEach((t, idx) => {
+        console.log(`  ${String(idx + 1).padStart(3, " ")}. "${t.spokenText}" (${t.spokenText.length})`);
+      });
+    }
+    console.log("\n[Dry Run] No API calls made.");
     return;
   }
 
   if (NORMALIZE_ONLY) {
-    if (!ffmpegPath) {
-      console.error("Error: Cannot run --normalize-only without ffmpeg.");
-      process.exit(1);
+    if (!ffmpegPath) { console.error("Error: ffmpeg required for --normalize-only."); process.exit(1); }
+    let ok = 0, missing = 0, failed = 0;
+    for (const t of tasks) {
+      if (!exists(t)) { missing++; continue; }
+      const n = normalizeMp3Loudness(ffmpegPath, t.outPath);
+      if (n.normalized) ok++; else { failed++; console.error(`FAILED normalizing ${t.category}/${t.slug}: ${n.reason}`); }
     }
-    let normalized = 0;
-    let missing = 0;
-    let failed = 0;
-    for (const voice of selectedVoices) {
-      const outDir = getOutputDir(voice.folder);
-      for (const entry of items) {
-        const outPath = path.join(outDir, `${entry.slug}.mp3`);
-        if (!fs.existsSync(outPath) || fs.statSync(outPath).size === 0) {
-          missing++;
-          continue;
-        }
-        const norm = normalizeMp3Loudness(ffmpegPath, outPath);
-        if (norm.normalized) {
-          normalized++;
-        } else {
-          failed++;
-          console.error(
-            `FAILED normalizing ${voice.folder}/${entry.slug}.mp3: ${norm.reason}`
-          );
-        }
-      }
-    }
-    console.log(
-      `\nNormalize-only done! Normalized: ${normalized} | Missing: ${missing} | Failed: ${failed}`
-    );
+    console.log(`\nNormalize-only done! Normalized: ${ok} | Missing: ${missing} | Failed: ${failed}`);
     if (failed > 0) process.exitCode = 1;
     return;
   }
 
   const apiKey = loadApiKey();
   if (!apiKey) {
-    console.error(
-      "Error: ELEVENLABS_API_KEY not found in process.env or .env.local."
-    );
+    console.error("Error: ELEVENLABS_API_KEY not found in process.env or .env.local.");
     process.exit(1);
   }
 
-  let generated = 0;
-  let normalized = 0;
-  let skipped = 0;
-  let failed = 0;
-  let charactersSent = 0;
-  const totalTasks = items.length * selectedVoices.length;
-  let completed = 0;
-
-  for (const voice of selectedVoices) {
-    const outDir = getOutputDir(voice.folder);
-    fs.mkdirSync(outDir, { recursive: true });
-    console.log(
-      `\n=== Generating ${voice.folder} ${SENTENCES_MODE ? "sentences" : "words"} (${voice.voiceId}) -> ${path.relative(ROOT_DIR, outDir)}/ ===`
-    );
-
-    for (const entry of items) {
-      completed++;
-      const outPath = path.join(outDir, `${entry.slug}.mp3`);
-
-      // Skip already-generated non-empty files unless --force or --words is active
-      if (
-        !shouldOverwrite &&
-        fs.existsSync(outPath) &&
-        fs.statSync(outPath).size > 0
-      ) {
-        skipped++;
-        continue;
+  let generated = 0, normalized = 0, skipped = 0, failed = 0, charactersSent = 0, i = 0;
+  for (const t of tasks) {
+    i++;
+    if (!shouldOverwrite(t) && exists(t)) { skipped++; continue; }
+    fs.mkdirSync(path.dirname(t.outPath), { recursive: true });
+    try {
+      const mp3 = await synthesizeSpeech({ apiKey, task: t });
+      charactersSent += t.spokenText.length;
+      fs.writeFileSync(t.outPath, mp3);
+      generated++;
+      let note = "";
+      if (ffmpegPath) {
+        const n = normalizeMp3Loudness(ffmpegPath, t.outPath);
+        if (n.normalized) { normalized++; note = ` [norm ${n.meanBefore.toFixed(1)}dB, ${n.gainDb >= 0 ? "+" : ""}${n.gainDb}dB]`; }
+        else note = ` [norm skipped: ${n.reason}]`;
       }
-
-      const payload = getSpokenPayload(entry);
-
-      try {
-        const mp3Buffer = await synthesizeSpeech({
-          apiKey,
-          voiceId: voice.voiceId,
-          ...payload,
-        });
-        charactersSent += payload.spokenText.length;
-        fs.writeFileSync(outPath, mp3Buffer);
-        generated++;
-
-        let normSuffix = "";
-        if (ffmpegPath) {
-          const norm = normalizeMp3Loudness(ffmpegPath, outPath);
-          if (norm.normalized) {
-            normalized++;
-            const finalBytes = fs.statSync(outPath).size;
-            normSuffix = ` [norm ${norm.meanBefore.toFixed(1)}dB -> ${TARGET_MEAN_VOLUME_DB}dB (${norm.gainDb >= 0 ? "+" : ""}${norm.gainDb}dB), ${finalBytes} bytes]`;
-          } else {
-            normSuffix = ` [norm skipped: ${norm.reason}]`;
-          }
-        }
-
-        console.log(
-          `[${completed}/${totalTasks}] Saved ${voice.folder}/${entry.slug}.mp3 (${mp3Buffer.length} bytes, ${payload.spokenText.length} chars)${normSuffix}`
-        );
-        await sleep(120);
-      } catch (err) {
-        failed++;
-        console.error(
-          `[${completed}/${totalTasks}] FAILED ${voice.folder}/${entry.slug}.mp3:`,
-          err instanceof Error ? err.message : err
-        );
-      }
+      console.log(`[${i}/${tasks.length}] ${t.category}/${t.slug}.mp3 (${t.spokenText.length} chars)${note}`);
+      await sleep(120);
+    } catch (err) {
+      failed++;
+      console.error(`[${i}/${tasks.length}] FAILED ${t.category}/${t.slug}.mp3:`, err instanceof Error ? err.message : err);
     }
   }
 
-  console.log(
-    `\nDone! Generated: ${generated} | Normalized: ${normalized} | Skipped (already existed): ${skipped} | Failed: ${failed} | Characters sent: ${charactersSent}`
-  );
-  if (failed > 0) {
-    process.exitCode = 1;
-  }
+  console.log(`\nDone! Generated: ${generated} | Normalized: ${normalized} | Skipped (already existed): ${skipped} | Failed: ${failed} | Characters sent: ${charactersSent}`);
+  if (failed > 0) process.exitCode = 1;
 }
 
 main().catch((err) => {

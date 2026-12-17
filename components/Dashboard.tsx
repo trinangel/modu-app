@@ -16,7 +16,7 @@ import {
   ArrowRight,
   Filter,
 } from "lucide-react";
-import { Grade, ViewId, VoiceGender } from "@/lib/types";
+import { Grade, ViewId } from "@/lib/types";
 import {
   vocabularyData,
   MINISTRY_CATEGORIES,
@@ -28,7 +28,6 @@ import VocabCard from "./VocabCard";
 interface Props {
   grade: Grade;
   setView: (v: ViewId) => void;
-  voiceGender?: VoiceGender;
   starredIds: Set<string>;
   toggleStar: (id: string) => void;
 }
@@ -131,7 +130,6 @@ const CATEGORY_THEMES: Record<
 export default function Dashboard({
   grade,
   setView,
-  voiceGender = "female",
   starredIds,
   toggleStar,
 }: Props) {
@@ -244,7 +242,7 @@ export default function Dashboard({
             </span>
             <span className="bg-amber-950/20 backdrop-blur-md border border-white/25 text-amber-100 px-3 py-1 rounded-xl text-xs font-semibold flex items-center gap-1.5 ml-auto">
               <Volume2 size={13} />
-              <span>원어민 음성: {voiceGender === "female" ? "👩 Ava (여성)" : "👨 Guy (남성)"}</span>
+              <span>원어민 선생님 음성 지원</span>
             </span>
           </div>
 
@@ -277,7 +275,7 @@ export default function Dashboard({
               <CheckCircle2 size={13} className="text-white" /> 3D 플래시카드 뒤집기
             </span>
             <span className="bg-white/20 backdrop-blur-sm px-3 py-1 rounded-xl flex items-center gap-1 text-white">
-              <CheckCircle2 size={13} className="text-amber-200" /> 고품질 원어민 TTS (여성/남성)
+              <CheckCircle2 size={13} className="text-amber-200" /> 고품질 원어민 음성 지원
             </span>
             <span className="bg-white/20 backdrop-blur-sm px-3 py-1 rounded-xl flex items-center gap-1 text-white">
               <CheckCircle2 size={13} className="text-amber-200" /> 전체 카드 일괄 뒤집기 지원
@@ -478,7 +476,6 @@ export default function Dashboard({
                   word={word}
                   isStarred={starredIds.has(word.id)}
                   onToggleStar={toggleStar}
-                  voiceGender={voiceGender}
                   forceFlipped={globalFlipped}
                 />
               ))}

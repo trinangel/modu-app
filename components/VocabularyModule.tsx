@@ -17,13 +17,18 @@ import {
   Search,
   X,
 } from "lucide-react";
-import { Grade, ViewId, VoiceGender, WordCollection } from "@/lib/types";
+import { Grade, PublisherId, ViewId, VoiceGender, WordCollection } from "@/lib/types";
 import {
   vocabularyData,
   getCategoriesForGrade,
   getCategoryDisplay,
   VocabWord,
+  GRADE3_PUBLISHERS,
 } from "@/lib/data";
+import {
+  getPublisherLessons,
+  getLessonSpeakableWords,
+} from "@/data/grade3Textbooks";
 import VocabCard from "./VocabCard";
 import { getGradeUiCopy, tGrade } from "@/utils/gradeLanguage";
 
@@ -167,20 +172,62 @@ export default function VocabularyModule({
   const [viewMode, setViewMode] = useState<"grid" | "flashcard">("grid");
   const [globalFlipped, setGlobalFlipped] = useState<boolean>(false);
   const [isFilterOpen, setIsFilterOpen] = useState<boolean>(true);
+  const [selectedPublisher, setSelectedPublisher] = useState<PublisherId | "all">("all");
+  const [selectedLessonNo, setSelectedLessonNo] = useState<number | "all">("all");
   const ui = useMemo(() => getGradeUiCopy(grade), [grade]);
 
   // When parent header grade changes, synchronize
   useEffect(() => {
     setSelectedGrade(grade);
     setSelectedCategory("All");
+    setSelectedPublisher("all");
+    setSelectedLessonNo("all");
     setCardIndex(0);
   }, [grade]);
 
-  // Filter vocabulary by Grade
+  // Grade 3 textbook publisher/lesson key-word filter
+  const publisherLessons = useMemo(
+    () => (selectedPublisher === "all" ? [] : getPublisherLessons(selectedPublisher)),
+    [selectedPublisher]
+  );
+  const activeTextbookLessons = useMemo(
+    () =>
+      selectedLessonNo === "all"
+        ? publisherLessons
+        : publisherLessons.filter((l) => l.lesson === selectedLessonNo),
+    [publisherLessons, selectedLessonNo]
+  );
+  const textbookWordSet = useMemo(() => {
+    if (selectedGrade !== 3 || selectedPublisher === "all") return null;
+    const s = new Set<string>();
+    for (const l of activeTextbookLessons) {
+      for (const w of l.keyWords) s.add(w.toLowerCase());
+    }
+    return s;
+  }, [selectedGrade, selectedPublisher, activeTextbookLessons]);
+  const textbookMissingWords = useMemo(() => {
+    if (!textbookWordSet) return [] as string[];
+    const known = new Set(vocabularyData.map((w) => (w.english || w.word || "").toLowerCase()));
+    const missing: string[] = [];
+    for (const l of activeTextbookLessons) {
+      for (const w of getLessonSpeakableWords(l)) {
+        if (!known.has(w.toLowerCase()) && !missing.includes(w)) missing.push(w);
+      }
+    }
+    return missing;
+  }, [textbookWordSet, activeTextbookLessons]);
+
+  // Filter vocabulary by Grade (and Grade 3 textbook lesson key words)
   const gradeFilteredWords = useMemo(() => {
-    if (selectedGrade === "all") return vocabularyData;
-    return vocabularyData.filter((w) => w.grade === selectedGrade);
-  }, [selectedGrade]);
+    const base =
+      selectedGrade === "all"
+        ? vocabularyData
+        : vocabularyData.filter((w) => w.grade === selectedGrade);
+    if (!textbookWordSet) return base;
+    return base.filter((w) =>
+      textbookWordSet.has((w.english || w.word || "").toLowerCase())
+    );
+  }, [selectedGrade, textbookWordSet]);
 
   // Compute available categories with their counts under the active grade filter
   const categoryList = useMemo(
@@ -377,6 +424,119 @@ export default function VocabularyModule({
                 </button>
               )}
             </div>
+
+            {/* Grade 3 Textbook Publisher & Lesson Filter */}
+            {selectedGrade === 3 && (
+              <div className="space-y-3 rounded-2xl border-2 border-sky-100 bg-sky-50/40 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-sm sm:text-base font-bold text-slate-800">
+                    <BookOpen size={18} className="text-sky-600 shrink-0" />
+                    <span>교과서 출판사 · 단원별 단어 모아보기</span>
+                    <span className="text-xs font-normal text-slate-500">
+                      2022 개정 3학년 8종 · Key Words
+                    </span>
+                  </div>
+                  {selectedPublisher !== "all" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedPublisher("all");
+                        setSelectedLessonNo("all");
+                        setCardIndex(0);
+                      }}
+                      className="text-xs font-bold text-rose-600 px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 cursor-pointer"
+                    >
+                      출판사 필터 해제
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedPublisher("all");
+                      setSelectedLessonNo("all");
+                      setCardIndex(0);
+                    }}
+                    className={`px-3 py-1.5 rounded-xl border text-xs sm:text-sm font-bold cursor-pointer transition-all ${
+                      selectedPublisher === "all"
+                        ? "bg-slate-800 text-white border-slate-900"
+                        : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
+                    }`}
+                  >
+                    전체 단어
+                  </button>
+                  {GRADE3_PUBLISHERS.map((pub) => (
+                    <button
+                      key={pub.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedPublisher(pub.id);
+                        setSelectedLessonNo("all");
+                        setSelectedCategory("All");
+                        setCardIndex(0);
+                      }}
+                      className={`px-3 py-1.5 rounded-xl border text-xs sm:text-sm font-bold cursor-pointer transition-all ${
+                        selectedPublisher === pub.id ? pub.activeClass : pub.badgeClass
+                      }`}
+                    >
+                      {pub.shortKo}
+                    </button>
+                  ))}
+                </div>
+
+                {selectedPublisher !== "all" && (
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedLessonNo("all");
+                          setCardIndex(0);
+                        }}
+                        className={`px-2.5 py-1 rounded-lg border text-xs font-bold cursor-pointer ${
+                          selectedLessonNo === "all"
+                            ? "bg-sky-600 text-white border-sky-700"
+                            : "bg-white text-slate-700 border-slate-200 hover:bg-sky-50"
+                        }`}
+                      >
+                        전체 단원
+                      </button>
+                      {publisherLessons.map((l) => (
+                        <button
+                          key={l.lesson}
+                          type="button"
+                          title={l.title}
+                          onClick={() => {
+                            setSelectedLessonNo(l.lesson);
+                            setCardIndex(0);
+                          }}
+                          className={`px-2.5 py-1 rounded-lg border text-xs font-bold cursor-pointer ${
+                            selectedLessonNo === l.lesson
+                              ? "bg-sky-600 text-white border-sky-700"
+                              : "bg-white text-slate-700 border-slate-200 hover:bg-sky-50"
+                          }`}
+                        >
+                          L{l.lesson} {l.title}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="text-xs sm:text-sm text-slate-600">
+                      Key Words {textbookWordSet?.size ?? 0}개 중{" "}
+                      <strong>{gradeFilteredWords.length}개</strong> 단어 카드
+                      {textbookMissingWords.length > 0 && (
+                        <>
+                          {" "}· 카드 없는 단어 {textbookMissingWords.length}개:{" "}
+                          <span className="text-slate-500">
+                            {textbookMissingWords.join(", ")}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Topic Category Filter Grid (3 rows of 5 evenly sized rectangular cells) */}
             <div className="space-y-3.5">

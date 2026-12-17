@@ -469,7 +469,10 @@ export default function PhonicsModule({
 
   const handleTapChunk = (chunkText: string, idx: number) => {
     const cleanChunk = chunkText.replace(/_/g, "").replace(/·/g, "");
-    speak(cleanChunk, `chunk-${idx}`);
+    speak(cleanChunk, `chunk-${idx}`, undefined, {
+      phonicsKind: "chunk",
+      phonicsSlug: cleanChunk,
+    });
     setTappedChunks((prev) => {
       const next = new Set(prev);
       next.add(idx);
@@ -759,7 +762,19 @@ export default function PhonicsModule({
                         <button
                           key={ex.word}
                           type="button"
-                          onClick={() => speak(ex.ttsChant || ex.word, speakId)}
+                          onClick={() =>
+                            speak(
+                              ex.ttsChant || ex.word,
+                              speakId,
+                              undefined,
+                              ex.ttsChant
+                                ? {
+                                    phonicsKind: "rule-chant",
+                                    phonicsSlug: ex.ttsChant,
+                                  }
+                                : undefined
+                            )
+                          }
                           className={`modu-tactile-btn p-4 rounded-2xl border-2 text-left flex flex-col gap-3 h-full cursor-pointer ${
                             isSpeakingWord
                               ? "bg-amber-50/90 border-amber-400 ring-2 ring-amber-200"
@@ -897,7 +912,14 @@ export default function PhonicsModule({
                       speak(
                         activePracticeExample.ttsChant ||
                           activePracticeExample.word,
-                        "blend-listen-first"
+                        "blend-listen-first",
+                        undefined,
+                        activePracticeExample.ttsChant
+                          ? {
+                              phonicsKind: "rule-chant",
+                              phonicsSlug: activePracticeExample.ttsChant,
+                            }
+                          : undefined
                       )
                     }
                     className="modu-tactile-btn h-11 px-4 rounded-xl bg-amber-400 hover:bg-amber-500 text-amber-950 border-2 border-amber-500 text-sm sm:text-base flex items-center gap-2 cursor-pointer shadow-2xs"

@@ -1,18 +1,23 @@
 import { vocabularyData } from "@/lib/data";
 
+export const SINGLE_VOICE_ID = "r1f5oiDGYrQsMq2gAEdf";
+
 export type VoiceGender = "female" | "male";
 
 export interface SpeakOptions {
+  /** Kept optional for call-site compatibility; playback uses single voice `r1f5oiDGYrQsMq2gAEdf`. */
   gender?: VoiceGender;
   rate?: number;
   pitch?: number;
-  /** Explicitly play from `/audio/sentences/<voice>/<wordSlug>.mp3` when true */
+  /** Explicitly play from `/audio/voice/sentences/<wordSlug>.mp3` when true */
   isExample?: boolean;
-  /** Parent vocabulary word (or slug) used to resolve `/audio/sentences/<voice>/<slug>.mp3` */
+  /** Parent vocabulary word (or slug) used to resolve `/audio/voice/sentences/<slug>.mp3` */
   wordSlug?: string;
-  /** Play pre-generated A–Z letter or chant audio under `/audio/phonics/` */
-  phonicsKind?: "letter" | "chant";
-  /** Target slug (e.g. "a".."z") for `/audio/phonics/<letters|chants>/<voice>/<slug>.mp3` */
+  /** Check vocabulary sentence MP3s first, else resolve deduplicated `/audio/voice/patterns/<sentence-slug>.mp3` */
+  isPatternSentence?: boolean;
+  /** Play pre-generated phonics audio under `/audio/voice/` */
+  phonicsKind?: "letter" | "chant" | "rule-chant" | "chunk";
+  /** Target slug (e.g. "a".."z", chunk text, or rule chant) for `/audio/voice/<category>/<slug>.mp3` */
   phonicsSlug?: string;
   /** Sequentially play pre-generated word MP3s when every clip exists, else Web Speech fallback */
   sequenceWords?: string[];
@@ -379,7 +384,7 @@ export function selectVoice(
 
 // ─── Pre-Generated MP3 Helpers & Playback State ──────────────────────────────
 
-const AUDIO_CACHE_VERSION = "4";
+const AUDIO_CACHE_VERSION = "5";
 
 let activeAudio: HTMLAudioElement | null = null;
 let activeSequenceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -430,17 +435,24 @@ function canTryPreGeneratedAudio(cleanText: string): boolean {
 
 function resolvePreGeneratedBasePath(
   cleanText: string,
-  gender: VoiceGender,
   options: SpeakOptions
 ): string | null {
-  // Check pre-generated A–Z phonics letter names & chants first when requested
+  // Check pre-generated phonics letter names, chants, rule chants & chunk tiles first when requested
   if (options.phonicsKind === "letter") {
     const letterSlug = toWordAudioSlug(options.phonicsSlug || cleanText);
-    return letterSlug ? `/audio/phonics/letters/${gender}/${letterSlug}.mp3` : null;
+    return letterSlug ? `/audio/voice/letters/${letterSlug}.mp3` : null;
   }
   if (options.phonicsKind === "chant") {
     const chantSlug = toWordAudioSlug(options.phonicsSlug || cleanText);
-    return chantSlug ? `/audio/phonics/chants/${gender}/${chantSlug}.mp3` : null;
+    return chantSlug ? `/audio/voice/alpha-chants/${chantSlug}.mp3` : null;
+  }
+  if (options.phonicsKind === "rule-chant") {
+    const ruleChantSlug = toWordAudioSlug(options.phonicsSlug || cleanText);
+    return ruleChantSlug ? `/audio/voice/rule-chants/${ruleChantSlug}.mp3` : null;
+  }
+  if (options.phonicsKind === "chunk") {
+    const chunkSlug = toWordAudioSlug(options.phonicsSlug || cleanText);
+    return chunkSlug ? `/audio/voice/chunks/${chunkSlug}.mp3` : null;
   }
 
   const mappedSentenceSlug = getSentenceSlugMap().get(
@@ -454,20 +466,26 @@ function resolvePreGeneratedBasePath(
   if (options.isExample || explicitSlug || mappedSentenceSlug) {
     const sentenceSlug = explicitSlug || mappedSentenceSlug;
     if (sentenceSlug) {
-      return `/audio/sentences/${gender}/${sentenceSlug}.mp3`;
+      return `/audio/voice/sentences/${sentenceSlug}.mp3`;
     }
     return null;
   }
 
-  // Bare single ASCII letter (e.g. from Stroke Order or Practice Lab chunk tile)
+  // Deduplicated sentence-pattern MP3 fallback after vocabulary sentence lookup
+  if (options.isPatternSentence) {
+    const patternSlug = toWordAudioSlug(cleanText);
+    return patternSlug ? `/audio/voice/patterns/${patternSlug}.mp3` : null;
+  }
+
+  // Bare single ASCII letter (e.g. from Stroke Order)
   if (/^[a-z]$/i.test(cleanText)) {
-    return `/audio/phonics/letters/${gender}/${cleanText.toLowerCase()}.mp3`;
+    return `/audio/voice/letters/${cleanText.toLowerCase()}.mp3`;
   }
 
   // Otherwise check single-word / short-phrase MP3s
   const wordSlug = toWordAudioSlug(cleanText);
   if (wordSlug && canTryPreGeneratedAudio(cleanText)) {
-    return `/audio/${gender}/${wordSlug}.mp3`;
+    return `/audio/voice/words/${wordSlug}.mp3`;
   }
 
   return null;
@@ -497,13 +515,12 @@ async function checkAudioExists(basePath: string): Promise<boolean> {
 function playWordSequence(
   cleanText: string,
   words: string[],
-  gender: VoiceGender,
   options: SpeakOptions,
   token: number
 ): boolean {
   const basePaths = words.map((w) => {
     const slug = toWordAudioSlug(w);
-    return slug ? `/audio/${gender}/${slug}.mp3` : "";
+    return slug ? `/audio/voice/words/${slug}.mp3` : "";
   });
 
   if (
@@ -702,11 +719,11 @@ function speakWithWebSpeech(
 // ─── Main Speak Function ──────────────────────────────────────────────────────
 
 /**
- * Plays pre-generated ElevenLabs MP3 audio first:
- * - Example sentences: `/audio/sentences/<gender>/<word-slug>.mp3?v=...`
- * - Vocabulary words: `/audio/<gender>/<word-slug>.mp3?v=...`
- * Gracefully falls back to `window.speechSynthesis` if an MP3 is missing
- * (e.g., male voice not generated yet, Grades 4–6 sentences, phonics sounds, or dynamic patterns).
+ * Plays pre-generated single-voice ElevenLabs MP3 audio (`r1f5oiDGYrQsMq2gAEdf`) first:
+ * - Vocabulary words: `/audio/voice/words/<word-slug>.mp3?v=...`
+ * - Example sentences: `/audio/voice/sentences/<word-slug>.mp3?v=...`
+ * - Phonics letters/chants/chunks: `/audio/voice/<letters|alpha-chants|rule-chants|chunks>/<slug>.mp3?v=...`
+ * Gracefully falls back to `window.speechSynthesis` if an MP3 is missing.
  */
 export function playSpeech(text: string, options: SpeakOptions = {}): boolean {
   if (typeof window === "undefined") return false;
@@ -714,7 +731,6 @@ export function playSpeech(text: string, options: SpeakOptions = {}): boolean {
   const cleanText = text.trim();
   if (!cleanText) return false;
 
-  const gender = options.gender ?? "female";
   const myToken = ++activePlaybackToken;
   stopActiveAudio();
 
@@ -722,13 +738,12 @@ export function playSpeech(text: string, options: SpeakOptions = {}): boolean {
     return playWordSequence(
       cleanText,
       options.sequenceWords,
-      gender,
       options,
       myToken
     );
   }
 
-  const basePath = resolvePreGeneratedBasePath(cleanText, gender, options);
+  const basePath = resolvePreGeneratedBasePath(cleanText, options);
   const audioUrl = basePath ? `${basePath}?v=${AUDIO_CACHE_VERSION}` : null;
 
   if (
