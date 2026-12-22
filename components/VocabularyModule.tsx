@@ -16,6 +16,7 @@ import {
   Sparkles,
   Search,
   X,
+  Volume2,
 } from "lucide-react";
 import { Grade, PublisherId, ViewId, VoiceGender, WordCollection } from "@/lib/types";
 import {
@@ -29,6 +30,12 @@ import {
   getPublisherLessons,
   getLessonSpeakableWords,
 } from "@/data/grade3Textbooks";
+import {
+  getGrade4PublisherLessons,
+  getGrade4SpeakableWords,
+  type Grade4TextbookLesson,
+} from "@/data/grade4Textbooks";
+import { speakText } from "@/lib/tts";
 import VocabCard from "./VocabCard";
 import { getGradeUiCopy, tGrade } from "@/utils/gradeLanguage";
 
@@ -42,6 +49,9 @@ interface Props {
   onToggleWordInCollection?: (collectionId: string, wordId: string) => void;
   onCreateCollectionWithWord?: (name: string, emoji: string, wordId: string) => void;
 }
+
+const VOCAB_PUBLISHER_STORAGE_KEY = "modu-vocab-publisher";
+const VOCAB_LESSON_STORAGE_PREFIX = "modu-vocab-lesson-g";
 
 const GRADE_OPTIONS: { val: Grade | "all"; label: string; emoji: string }[] = [
   { val: "all", label: "전체 학년", emoji: "🎒" },
@@ -174,22 +184,104 @@ export default function VocabularyModule({
   const [isFilterOpen, setIsFilterOpen] = useState<boolean>(true);
   const [selectedPublisher, setSelectedPublisher] = useState<PublisherId | "all">("all");
   const [selectedLessonNo, setSelectedLessonNo] = useState<number | "all">("all");
+  const [activeMissingWord, setActiveMissingWord] = useState<string | null>(null);
+  const [showMissingWords, setShowMissingWords] = useState<boolean>(false);
+  const [isTopicOpen, setIsTopicOpen] = useState<boolean>(true);
   const ui = useMemo(() => getGradeUiCopy(grade), [grade]);
 
-  // When parent header grade changes, synchronize
+  // When parent header grade changes, synchronize & hydrate saved textbook filter safely
   useEffect(() => {
     setSelectedGrade(grade);
     setSelectedCategory("All");
-    setSelectedPublisher("all");
-    setSelectedLessonNo("all");
     setCardIndex(0);
+    setShowMissingWords(false);
+
+    if (grade === 3 || grade === 4) {
+      let savedPub: PublisherId | "all" = "all";
+      let savedLesson: number | "all" = "all";
+      try {
+        const rawPub = window.localStorage.getItem(VOCAB_PUBLISHER_STORAGE_KEY);
+        if (
+          rawPub === "all" ||
+          (rawPub && GRADE3_PUBLISHERS.some((p) => p.id === rawPub))
+        ) {
+          savedPub = rawPub as PublisherId | "all";
+        }
+        if (savedPub !== "all") {
+          const rawLesson = window.localStorage.getItem(
+            `${VOCAB_LESSON_STORAGE_PREFIX}${grade}`
+          );
+          const parsed = rawLesson ? Number(rawLesson) : NaN;
+          const lessons =
+            grade === 4
+              ? getGrade4PublisherLessons(savedPub)
+              : getPublisherLessons(savedPub);
+          if (Number.isFinite(parsed) && lessons.some((l) => l.lesson === parsed)) {
+            savedLesson = parsed;
+          }
+        }
+      } catch {
+        // Ignore storage errors in restricted contexts
+      }
+      setSelectedPublisher(savedPub);
+      setSelectedLessonNo(savedLesson);
+      setIsTopicOpen(savedPub === "all");
+    } else {
+      setSelectedPublisher("all");
+      setSelectedLessonNo("all");
+      setIsTopicOpen(true);
+    }
   }, [grade]);
 
-  // Grade 3 textbook publisher/lesson key-word filter
-  const publisherLessons = useMemo(
-    () => (selectedPublisher === "all" ? [] : getPublisherLessons(selectedPublisher)),
-    [selectedPublisher]
-  );
+  const handlePublisherChange = (pub: PublisherId | "all") => {
+    setSelectedPublisher(pub);
+    setSelectedLessonNo("all");
+    setSelectedCategory("All");
+    setShowMissingWords(false);
+    setCardIndex(0);
+    setGlobalFlipped(false);
+    setIsTopicOpen(pub === "all");
+    if (selectedGrade === 3 || selectedGrade === 4) {
+      try {
+        window.localStorage.setItem(VOCAB_PUBLISHER_STORAGE_KEY, pub);
+        window.localStorage.setItem(
+          `${VOCAB_LESSON_STORAGE_PREFIX}${selectedGrade}`,
+          "all"
+        );
+      } catch {
+        // Ignore storage errors in restricted contexts
+      }
+    }
+  };
+
+  const handleLessonChange = (lessonNo: number | "all") => {
+    setSelectedLessonNo(lessonNo);
+    setSelectedCategory("All");
+    setShowMissingWords(false);
+    setCardIndex(0);
+    setGlobalFlipped(false);
+    if (selectedGrade === 3 || selectedGrade === 4) {
+      try {
+        window.localStorage.setItem(
+          `${VOCAB_LESSON_STORAGE_PREFIX}${selectedGrade}`,
+          String(lessonNo)
+        );
+      } catch {
+        // Ignore storage errors in restricted contexts
+      }
+    }
+  };
+
+  const isTextbookGrade = selectedGrade === 3 || selectedGrade === 4;
+
+  // Grade 3 & Grade 4 textbook publisher/lesson key-word filter
+  const publisherLessons = useMemo(() => {
+    if (selectedPublisher === "all") return [];
+    if (selectedGrade === 4) return getGrade4PublisherLessons(selectedPublisher);
+    if (selectedGrade === 3) return getPublisherLessons(selectedPublisher);
+    return [];
+  }, [selectedGrade, selectedPublisher]);
+
   const activeTextbookLessons = useMemo(
     () =>
       selectedLessonNo === "all"
@@ -197,43 +289,65 @@ export default function VocabularyModule({
         : publisherLessons.filter((l) => l.lesson === selectedLessonNo),
     [publisherLessons, selectedLessonNo]
   );
+
+  const selectedSingleG4Lesson: Grade4TextbookLesson | null = useMemo(() => {
+    if (selectedGrade !== 4 || selectedLessonNo === "all") return null;
+    return (activeTextbookLessons[0] as Grade4TextbookLesson) ?? null;
+  }, [selectedGrade, selectedLessonNo, activeTextbookLessons]);
+
   const textbookWordSet = useMemo(() => {
-    if (selectedGrade !== 3 || selectedPublisher === "all") return null;
+    if (!isTextbookGrade || selectedPublisher === "all") return null;
     const s = new Set<string>();
     for (const l of activeTextbookLessons) {
       for (const w of l.keyWords) s.add(w.toLowerCase());
     }
     return s;
-  }, [selectedGrade, selectedPublisher, activeTextbookLessons]);
+  }, [isTextbookGrade, selectedPublisher, activeTextbookLessons]);
+
   const textbookMissingWords = useMemo(() => {
     if (!textbookWordSet) return [] as string[];
-    const known = new Set(vocabularyData.map((w) => (w.english || w.word || "").toLowerCase()));
+    const pool =
+      selectedGrade === 3
+        ? vocabularyData.filter((w) => w.grade === 3)
+        : vocabularyData;
+    const known = new Set(pool.map((w) => (w.english || w.word || "").toLowerCase()));
     const missing: string[] = [];
     for (const l of activeTextbookLessons) {
-      for (const w of getLessonSpeakableWords(l)) {
+      const words =
+        selectedGrade === 4
+          ? getGrade4SpeakableWords(l as Grade4TextbookLesson)
+          : getLessonSpeakableWords(l);
+      for (const w of words) {
         if (!known.has(w.toLowerCase()) && !missing.includes(w)) missing.push(w);
       }
     }
     return missing;
-  }, [textbookWordSet, activeTextbookLessons]);
+  }, [textbookWordSet, selectedGrade, activeTextbookLessons]);
 
-  // Filter vocabulary by Grade (and Grade 3 textbook lesson key words)
+  // Filter vocabulary by Grade (and Grade 3/4 textbook lesson key words)
   const gradeFilteredWords = useMemo(() => {
-    const base =
-      selectedGrade === "all"
-        ? vocabularyData
-        : vocabularyData.filter((w) => w.grade === selectedGrade);
-    if (!textbookWordSet) return base;
-    return base.filter((w) =>
-      textbookWordSet.has((w.english || w.word || "").toLowerCase())
-    );
+    if (textbookWordSet) {
+      // Grade 3 stays strictly within Grade 3 deck; Grade 4 includes shared core words across decks
+      const pool =
+        selectedGrade === 3
+          ? vocabularyData.filter((w) => w.grade === 3)
+          : vocabularyData;
+      return pool.filter((w) =>
+        textbookWordSet.has((w.english || w.word || "").toLowerCase())
+      );
+    }
+    if (selectedGrade === "all") return vocabularyData;
+    return vocabularyData.filter((w) => w.grade === selectedGrade);
   }, [selectedGrade, textbookWordSet]);
 
-  // Compute available categories with their counts under the active grade filter
-  const categoryList = useMemo(
-    () => ["All", ...getCategoriesForGrade(selectedGrade)],
-    [selectedGrade]
-  );
+  // Compute available categories with their counts under the active grade/textbook filter
+  const categoryList = useMemo(() => {
+    if (selectedGrade === 4 && textbookWordSet) {
+      const present = new Set(gradeFilteredWords.map((w) => w.category || w.theme));
+      return ["All", ...present];
+    }
+    return ["All", ...getCategoriesForGrade(selectedGrade)];
+  }, [selectedGrade, textbookWordSet, gradeFilteredWords]);
 
   const categoryCounts = useMemo(() => {
     const counts: Record<string, number> = { All: gradeFilteredWords.length };
@@ -272,6 +386,10 @@ export default function VocabularyModule({
   const handleGradeChange = (newGrade: Grade | "all") => {
     setSelectedGrade(newGrade);
     setSelectedCategory("All");
+    setSelectedPublisher("all");
+    setSelectedLessonNo("all");
+    setShowMissingWords(false);
+    setIsTopicOpen(true);
     setCardIndex(0);
     setGlobalFlipped(false);
   };
@@ -301,22 +419,42 @@ export default function VocabularyModule({
 
   const activeCategoryDisplay = getCategoryMeta(selectedCategory);
 
+  const activePublisherObj = useMemo(
+    () =>
+      selectedPublisher === "all"
+        ? null
+        : GRADE3_PUBLISHERS.find((p) => p.id === selectedPublisher) ?? null,
+    [selectedPublisher]
+  );
+
+  const activeSingleLesson = useMemo(
+    () => (selectedLessonNo === "all" ? null : activeTextbookLessons[0] ?? null),
+    [selectedLessonNo, activeTextbookLessons]
+  );
+
+  const visibleTopicCount = useMemo(
+    () =>
+      categoryList.filter((cat) => cat !== "All" && (categoryCounts[cat] || 0) > 0)
+        .length,
+    [categoryList, categoryCounts]
+  );
+
   return (
-    <div className="space-y-6 animate-bounce-in">
+    <div className="space-y-3.5 animate-bounce-in">
       {/* ───────────────────────────────────────────────────────────── */}
-      {/* ── Minimal Sub-Page Header: 초등 필수 영단어                ── */}
+      {/* ── Compact Sub-Page Header: 초등 필수 영단어                ── */}
       {/* ───────────────────────────────────────────────────────────── */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-amber-100/90 via-orange-100/75 to-rose-100/65 border border-amber-200/90 p-6 sm:p-8 shadow-xs">
-        <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <div className="w-14 h-14 rounded-2xl bg-white/90 border border-amber-200 flex items-center justify-center text-3xl shadow-2xs shrink-0">
+      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-amber-100/90 via-orange-100/75 to-rose-100/65 border border-amber-200/90 px-4 py-3 sm:px-5 sm:py-3.5 shadow-xs">
+        <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-white/90 border border-amber-200 flex items-center justify-center text-xl shadow-2xs shrink-0">
               🎒
             </div>
             <div>
-              <h1 className="text-3xl sm:text-4xl font-normal text-amber-950 tracking-tight">
+              <h1 className="text-xl sm:text-2xl font-normal text-amber-950 tracking-tight leading-tight">
                 {ui.vocabPage.headerTitle(selectedGrade)}
               </h1>
-              <p className="text-sm sm:text-base text-amber-900/80">
+              <p className="text-xs sm:text-sm text-amber-900/75">
                 {ui.vocabPage.headerSub}
               </p>
             </div>
@@ -325,13 +463,13 @@ export default function VocabularyModule({
           {/* Shortcut to My Word Collections */}
           <button
             onClick={() => setView("myset")}
-            className="h-12 bg-white/95 hover:bg-white text-amber-950 border-2 border-amber-300 text-sm sm:text-base px-5 rounded-xl transition-all shadow-xs flex items-center gap-2 cursor-pointer self-start sm:self-center shrink-0"
+            className="h-9 sm:h-10 bg-white/95 hover:bg-white text-amber-950 border border-amber-300 text-xs sm:text-sm px-3.5 rounded-xl transition-all shadow-2xs flex items-center gap-1.5 cursor-pointer self-start sm:self-center shrink-0"
           >
-            <Star size={18} className="text-amber-500 fill-amber-400" />
+            <Star size={15} className="text-amber-500 fill-amber-400" />
             <span>
               {ui.vocabPage.myWordbookBtn(collections ? collections.length : 1, starredIds.size)}
             </span>
-            <ChevronRight size={16} className="text-amber-600" />
+            <ChevronRight size={14} className="text-amber-600" />
           </button>
         </div>
       </div>
@@ -340,19 +478,19 @@ export default function VocabularyModule({
       {/* ── Collapsible Search & Topic Category Filter Card         ── */}
       {/* ───────────────────────────────────────────────────────────── */}
       <div
-        className={`bg-white rounded-3xl border border-amber-100/90 shadow-sm transition-all ${
-          isFilterOpen ? "p-5 sm:p-6" : "px-5 py-4 sm:px-6"
+        className={`bg-white rounded-2xl border border-amber-100/90 shadow-sm transition-all ${
+          isFilterOpen ? "p-3.5 sm:p-4" : "px-4 py-2.5 sm:px-5"
         }`}
       >
         <button
           type="button"
           onClick={() => setIsFilterOpen((open) => !open)}
           aria-expanded={isFilterOpen}
-          className="w-full flex flex-wrap items-center justify-between gap-3 text-left cursor-pointer group"
+          className="w-full flex flex-wrap items-center justify-between gap-2 text-left cursor-pointer group"
         >
-          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-            <span className="inline-flex items-center gap-2 text-base sm:text-lg text-amber-950 font-medium">
-              <Filter size={18} className="text-amber-600 shrink-0" />
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="inline-flex items-center gap-1.5 text-sm sm:text-base text-amber-950 font-medium">
+              <Filter size={16} className="text-amber-600 shrink-0" />
               <span>
                 {tGrade(
                   grade,
@@ -363,19 +501,26 @@ export default function VocabularyModule({
               </span>
             </span>
 
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-50 border border-amber-200/80 text-xs sm:text-sm text-amber-950">
+            {activePublisherObj && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-xs text-sky-900 font-bold">
+                <span>📘 {activePublisherObj.shortKo}</span>
+                {activeSingleLesson && <span>L{activeSingleLesson.lesson}</span>}
+              </span>
+            )}
+
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-amber-50 border border-amber-200/80 text-xs text-amber-950">
               <span>{activeCategoryDisplay.emoji}</span>
-              <span className="truncate max-w-[180px] sm:max-w-none">
+              <span className="truncate max-w-[160px] sm:max-w-none">
                 {activeCategoryDisplay.label}
               </span>
-              <span className="px-1.5 py-0.5 rounded-md bg-amber-200/70 text-amber-950 text-xs">
+              <span className="px-1.5 py-0.2 rounded-md bg-amber-200/70 text-amber-950 text-[11px]">
                 {activeCategoryDisplay.count}
               </span>
             </span>
 
             {searchQuery.trim() && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-slate-100 border border-slate-200 text-xs sm:text-sm text-slate-700">
-                <Search size={12} className="text-slate-500" />
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-xs text-slate-700">
+                <Search size={11} className="text-slate-500" />
                 <span className="truncate max-w-[140px]">
                   &ldquo;{searchQuery.trim()}&rdquo;
                 </span>
@@ -383,7 +528,7 @@ export default function VocabularyModule({
             )}
           </div>
 
-          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 group-hover:bg-amber-100 border border-amber-200 text-xs sm:text-sm text-amber-900 shrink-0 transition-colors">
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 group-hover:bg-amber-100 border border-amber-200 text-xs text-amber-900 shrink-0 transition-colors">
             <span>
               {tGrade(
                 grade,
@@ -392,17 +537,17 @@ export default function VocabularyModule({
                 isFilterOpen ? "Hide" : "Show"
               )}
             </span>
-            {isFilterOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+            {isFilterOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
           </span>
         </button>
 
         {isFilterOpen && (
-          <div className="pt-5 mt-4 border-t border-amber-100/80 space-y-5">
+          <div className="pt-3 mt-2.5 border-t border-amber-100/80 space-y-3">
             {/* Real-time Search Input Bar */}
             <div className="relative">
               <Search
-                size={22}
-                className="absolute left-4 top-1/2 -translate-y-1/2 text-amber-500"
+                size={17}
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-amber-500"
               />
               <input
                 type="text"
@@ -412,53 +557,45 @@ export default function VocabularyModule({
                   setCardIndex(0);
                 }}
                 placeholder={ui.vocabPage.searchPlaceholder}
-                className="w-full pl-12 pr-10 py-3.5 rounded-2xl bg-amber-50/50 border-2 border-amber-200 text-base sm:text-lg text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-400 focus:bg-white transition-all"
+                className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-amber-50/50 border border-amber-200 text-sm sm:text-base text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-400 focus:bg-white transition-all"
               />
               {searchQuery && (
                 <button
                   onClick={() => setSearchQuery("")}
-                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
                   title="검색어 지우기"
                 >
-                  <X size={18} />
+                  <X size={16} />
                 </button>
               )}
             </div>
 
-            {/* Grade 3 Textbook Publisher & Lesson Filter */}
-            {selectedGrade === 3 && (
-              <div className="space-y-3 rounded-2xl border-2 border-sky-100 bg-sky-50/40 p-4">
+            {/* Grade 3 & Grade 4 Textbook Publisher & Lesson Filter */}
+            {isTextbookGrade && (
+              <div className="space-y-2 rounded-xl border border-sky-200/80 bg-sky-50/40 px-3 py-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-sm sm:text-base font-bold text-slate-800">
-                    <BookOpen size={18} className="text-sky-600 shrink-0" />
-                    <span>교과서 출판사 · 단원별 단어 모아보기</span>
-                    <span className="text-xs font-normal text-slate-500">
-                      2022 개정 3학년 8종 · Key Words
+                  <div className="flex items-center gap-1.5 text-xs sm:text-sm font-bold text-slate-800">
+                    <BookOpen size={15} className="text-sky-600 shrink-0" />
+                    <span>교과서 출판사 · 단원별 단어</span>
+                    <span className="text-[11px] font-normal text-slate-500 hidden sm:inline">
+                      2022 개정 {selectedGrade}학년 8종 · Key Words
                     </span>
                   </div>
                   {selectedPublisher !== "all" && (
                     <button
                       type="button"
-                      onClick={() => {
-                        setSelectedPublisher("all");
-                        setSelectedLessonNo("all");
-                        setCardIndex(0);
-                      }}
-                      className="text-xs font-bold text-rose-600 px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 cursor-pointer"
+                      onClick={() => handlePublisherChange("all")}
+                      className="text-[11px] font-bold text-rose-600 px-2 py-0.5 rounded-md bg-rose-50 border border-rose-200 cursor-pointer hover:bg-rose-100 transition-colors"
                     >
                       출판사 필터 해제
                     </button>
                   )}
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
-                    onClick={() => {
-                      setSelectedPublisher("all");
-                      setSelectedLessonNo("all");
-                      setCardIndex(0);
-                    }}
-                    className={`px-3 py-1.5 rounded-xl border text-xs sm:text-sm font-bold cursor-pointer transition-all ${
+                    onClick={() => handlePublisherChange("all")}
+                    className={`px-2.5 py-1 rounded-lg border text-xs font-bold cursor-pointer transition-all ${
                       selectedPublisher === "all"
                         ? "bg-slate-800 text-white border-slate-900"
                         : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
@@ -470,13 +607,8 @@ export default function VocabularyModule({
                     <button
                       key={pub.id}
                       type="button"
-                      onClick={() => {
-                        setSelectedPublisher(pub.id);
-                        setSelectedLessonNo("all");
-                        setSelectedCategory("All");
-                        setCardIndex(0);
-                      }}
-                      className={`px-3 py-1.5 rounded-xl border text-xs sm:text-sm font-bold cursor-pointer transition-all ${
+                      onClick={() => handlePublisherChange(pub.id)}
+                      className={`px-2.5 py-1 rounded-lg border text-xs font-bold cursor-pointer transition-all ${
                         selectedPublisher === pub.id ? pub.activeClass : pub.badgeClass
                       }`}
                     >
@@ -486,15 +618,12 @@ export default function VocabularyModule({
                 </div>
 
                 {selectedPublisher !== "all" && (
-                  <div className="space-y-2.5">
-                    <div className="flex flex-wrap gap-1.5">
+                  <div className="space-y-2 pt-0.5">
+                    <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap no-scrollbar pb-0.5">
                       <button
                         type="button"
-                        onClick={() => {
-                          setSelectedLessonNo("all");
-                          setCardIndex(0);
-                        }}
-                        className={`px-2.5 py-1 rounded-lg border text-xs font-bold cursor-pointer ${
+                        onClick={() => handleLessonChange("all")}
+                        className={`px-2.5 py-1 rounded-lg border text-xs font-bold cursor-pointer shrink-0 transition-colors ${
                           selectedLessonNo === "all"
                             ? "bg-sky-600 text-white border-sky-700"
                             : "bg-white text-slate-700 border-slate-200 hover:bg-sky-50"
@@ -506,31 +635,92 @@ export default function VocabularyModule({
                         <button
                           key={l.lesson}
                           type="button"
-                          title={l.title}
-                          onClick={() => {
-                            setSelectedLessonNo(l.lesson);
-                            setCardIndex(0);
-                          }}
-                          className={`px-2.5 py-1 rounded-lg border text-xs font-bold cursor-pointer ${
+                          title={`L${l.lesson} · ${l.title}`}
+                          onClick={() => handleLessonChange(l.lesson)}
+                          className={`px-2.5 py-1 rounded-lg border text-xs font-bold cursor-pointer shrink-0 transition-colors ${
                             selectedLessonNo === l.lesson
                               ? "bg-sky-600 text-white border-sky-700"
                               : "bg-white text-slate-700 border-slate-200 hover:bg-sky-50"
                           }`}
                         >
-                          L{l.lesson} {l.title}
+                          L{l.lesson}
                         </button>
                       ))}
                     </div>
-                    <div className="text-xs sm:text-sm text-slate-600">
-                      Key Words {textbookWordSet?.size ?? 0}개 중{" "}
-                      <strong>{gradeFilteredWords.length}개</strong> 단어 카드
-                      {textbookMissingWords.length > 0 && (
-                        <>
-                          {" "}· 카드 없는 단어 {textbookMissingWords.length}개:{" "}
-                          <span className="text-slate-500">
-                            {textbookMissingWords.join(", ")}
+
+                    {selectedSingleG4Lesson && (
+                      <div className="flex flex-wrap items-center gap-2 rounded-lg bg-white/90 border border-sky-200/80 px-2.5 py-1.5 text-xs text-slate-700">
+                        <span className="font-bold text-indigo-700">
+                          📐 Grammar:
+                        </span>
+                        <span>{selectedSingleG4Lesson.grammar}</span>
+                        {selectedSingleG4Lesson.phonics && (
+                          <span className="ml-auto inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-900 font-semibold text-[11px]">
+                            🔤 Phonics: {selectedSingleG4Lesson.phonics}
                           </span>
-                        </>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                        <div>
+                          {activeSingleLesson && (
+                            <span className="font-bold text-sky-900 mr-1.5">
+                              L{activeSingleLesson.lesson}. {activeSingleLesson.title} ·
+                            </span>
+                          )}
+                          <span>
+                            Key Words {textbookWordSet?.size ?? 0}개 중{" "}
+                            <strong className="text-slate-800">{gradeFilteredWords.length}개</strong> 단어 카드
+                          </span>
+                        </div>
+                        {textbookMissingWords.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setShowMissingWords((open) => !open)}
+                            aria-expanded={showMissingWords}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-sky-50 border border-sky-200 text-xs font-semibold text-sky-800 cursor-pointer transition-colors"
+                          >
+                            <Volume2 size={12} className="text-sky-600" />
+                            <span>
+                              추가 핵심 단어 듣기 ({textbookMissingWords.length}개)
+                            </span>
+                            {showMissingWords ? (
+                              <ChevronUp size={13} />
+                            ) : (
+                              <ChevronDown size={13} />
+                            )}
+                          </button>
+                        )}
+                      </div>
+
+                      {textbookMissingWords.length > 0 && showMissingWords && (
+                        <div className="flex flex-wrap gap-1.5 pt-1.5 border-t border-sky-200/60">
+                          {textbookMissingWords.map((mw) => (
+                            <button
+                              key={mw}
+                              type="button"
+                              onClick={() => {
+                                setActiveMissingWord(mw);
+                                speakText(mw, {
+                                  rate: 0.85,
+                                  onEnd: () => setActiveMissingWord(null),
+                                  onError: () => setActiveMissingWord(null),
+                                });
+                              }}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer transition-all font-english ${
+                                activeMissingWord === mw
+                                  ? "bg-sky-600 text-white border-sky-700"
+                                  : "bg-white text-slate-700 border-slate-200 hover:bg-sky-50 hover:border-sky-300"
+                              }`}
+                              style={{ fontFamily: "'Fredoka', sans-serif" }}
+                            >
+                              <Volume2 size={12} className={activeMissingWord === mw ? "text-white" : "text-sky-600"} />
+                              <span>{mw}</span>
+                            </button>
+                          ))}
+                        </div>
                       )}
                     </div>
                   </div>
@@ -538,57 +728,77 @@ export default function VocabularyModule({
               </div>
             )}
 
-            {/* Topic Category Filter Grid (3 rows of 5 evenly sized rectangular cells) */}
-            <div className="space-y-3.5">
-              <div className="flex items-center justify-between text-base sm:text-lg">
-                <span className="flex items-center gap-2 text-amber-950">
-                  <Filter size={18} className="text-amber-600" />
+            {/* Collapsible Topic Category Filter Grid (Scoped to active Grade / Textbook) */}
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={() => setIsTopicOpen((open) => !open)}
+                aria-expanded={isTopicOpen}
+                className="w-full flex items-center justify-between gap-2 text-left cursor-pointer group py-0.5"
+              >
+                <span className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-amber-950 font-medium">
+                  <Filter size={15} className="text-amber-600 shrink-0" />
                   <span>{ui.vocabPage.categoryHeading}</span>
+                  {activePublisherObj ? (
+                    <span className="text-[11px] font-normal text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-md">
+                      현재 교과서 · {visibleTopicCount}개 주제
+                    </span>
+                  ) : (
+                    <span className="text-[11px] font-normal text-amber-800/80 bg-amber-50 border border-amber-200/70 px-2 py-0.5 rounded-md">
+                      {visibleTopicCount}개 주제
+                    </span>
+                  )}
                 </span>
-              </div>
+                <span className="inline-flex items-center gap-1 text-xs text-amber-800 group-hover:text-amber-950 shrink-0">
+                  <span>{isTopicOpen ? "접기" : "펼치기"}</span>
+                  {isTopicOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                </span>
+              </button>
 
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 sm:gap-3.5">
-                {categoryList.map((cat, idx) => {
-                  const meta = getCategoryMeta(cat);
-                  const count = meta.count;
-                  const isSelected = selectedCategory === cat;
-                  const labelKo = meta.label;
-                  const theme =
-                    cat === "All"
-                      ? CATEGORY_PASTEL_THEMES.All
-                      : {
-                          ...CATEGORY_PALETTE[(idx - 1) % CATEGORY_PALETTE.length],
-                          icon: meta.emoji,
-                        };
+              {isTopicOpen && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
+                  {categoryList.map((cat, idx) => {
+                    const meta = getCategoryMeta(cat);
+                    const count = meta.count;
+                    const isSelected = selectedCategory === cat;
+                    const labelKo = meta.label;
+                    const theme =
+                      cat === "All"
+                        ? CATEGORY_PASTEL_THEMES.All
+                        : {
+                            ...CATEGORY_PALETTE[(idx - 1) % CATEGORY_PALETTE.length],
+                            icon: meta.emoji,
+                          };
 
-                  // Hide empty categories in active grade view to keep UI uncluttered
-                  if (count === 0 && cat !== "All") return null;
+                    // Hide empty categories in active grade/textbook view to keep UI uncluttered
+                    if (count === 0 && cat !== "All") return null;
 
-                  return (
-                    <button
-                      key={cat}
-                      onClick={() => handleCategoryChange(cat)}
-                      className={`w-full px-4 py-4 rounded-xl text-sm sm:text-base lg:text-lg transition-all duration-200 border-2 flex items-center justify-between gap-2.5 hover:-translate-y-0.5 active:scale-98 cursor-pointer shadow-xs hover:shadow-md ${
-                        isSelected
-                          ? theme.active + " ring-2 ring-offset-1 ring-amber-300/80"
-                          : theme.inactive
-                      }`}
-                    >
-                      <span className="flex items-center gap-2.5 min-w-0">
-                        <span className="text-xl sm:text-2xl drop-shadow-2xs shrink-0">{theme.icon}</span>
-                        <span className="tracking-tight truncate">{labelKo}</span>
-                      </span>
-                      <span
-                        className={`text-xs sm:text-sm px-2.5 py-0.5 rounded-lg min-w-[28px] text-center shadow-2xs shrink-0 ${
-                          isSelected ? theme.countActive : theme.countInactive
+                    return (
+                      <button
+                        key={cat}
+                        onClick={() => handleCategoryChange(cat)}
+                        className={`w-full px-3 py-2 rounded-xl text-xs sm:text-sm transition-all duration-150 border flex items-center justify-between gap-2 active:scale-98 cursor-pointer shadow-2xs hover:shadow-xs ${
+                          isSelected
+                            ? theme.active + " ring-2 ring-offset-1 ring-amber-300/80"
+                            : theme.inactive
                         }`}
                       >
-                        {count}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-base sm:text-lg drop-shadow-2xs shrink-0">{theme.icon}</span>
+                          <span className="tracking-tight truncate">{labelKo}</span>
+                        </span>
+                        <span
+                          className={`text-[11px] sm:text-xs px-2 py-0.5 rounded-md min-w-[24px] text-center shadow-2xs shrink-0 ${
+                            isSelected ? theme.countActive : theme.countInactive
+                          }`}
+                        >
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -597,21 +807,21 @@ export default function VocabularyModule({
       {/* ───────────────────────────────────────────────────────────── */}
       {/* ── Flashcard Toolbar (Right Above the Actual Flashcards)   ── */}
       {/* ───────────────────────────────────────────────────────────── */}
-      <div className="bg-white/95 border border-amber-200/90 rounded-2xl px-5 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
-        <div className="flex items-center gap-3 flex-wrap">
-          <span className="h-11 inline-flex items-center text-amber-950 bg-amber-100/80 px-4 rounded-xl border border-amber-200/90 text-sm sm:text-base">
+      <div className="bg-white/95 border border-amber-200/90 rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shadow-xs">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <span className="h-9 inline-flex items-center text-amber-950 bg-amber-100/80 px-3.5 rounded-xl border border-amber-200/90 text-xs sm:text-sm">
             {ui.vocabPage.totalWordsBadge(finalFilteredWords.length)}
           </span>
-          <span className="text-sm sm:text-base text-slate-500 hidden sm:inline">
+          <span className="text-xs sm:text-sm text-slate-500 hidden sm:inline">
             {ui.vocabPage.starGuideText}
           </span>
         </div>
 
-        <div className="flex items-center gap-2.5 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
           {/* Global Deck Flip Button */}
           <button
             onClick={() => setGlobalFlipped((prev) => !prev)}
-            className={`h-11 flex items-center gap-2 px-4 rounded-xl text-sm sm:text-base transition-all border-2 shadow-2xs cursor-pointer ${
+            className={`h-9 flex items-center gap-1.5 px-3.5 rounded-xl text-xs sm:text-sm transition-all border shadow-2xs cursor-pointer ${
               globalFlipped
                 ? "bg-amber-500 text-white border-amber-500"
                 : "bg-amber-50/70 text-amber-950 border-amber-200 hover:bg-amber-100/80"
@@ -619,7 +829,7 @@ export default function VocabularyModule({
             title="현재 목록의 모든 카드를 3D로 일괄 뒤집습니다"
           >
             <RotateCw
-              size={16}
+              size={14}
               className={globalFlipped ? "rotate-180 transition-transform" : ""}
             />
             <span>{globalFlipped ? ui.vocabPage.flipFrontBtn : ui.vocabPage.flipAllBtn}</span>
@@ -629,24 +839,24 @@ export default function VocabularyModule({
           <div className="flex items-center gap-1.5">
             <button
               onClick={() => setViewMode("grid")}
-              className={`h-11 flex items-center gap-2 px-4 rounded-xl text-sm sm:text-base transition-all border-2 cursor-pointer ${
+              className={`h-9 flex items-center gap-1.5 px-3.5 rounded-xl text-xs sm:text-sm transition-all border cursor-pointer ${
                 viewMode === "grid"
                   ? "bg-amber-500 text-white border-amber-600 shadow-2xs"
                   : "bg-slate-50 text-slate-600 border-slate-200 hover:text-amber-950"
               }`}
             >
-              <LayoutGrid size={16} />
+              <LayoutGrid size={14} />
               <span>{ui.vocabPage.gridBtn}</span>
             </button>
             <button
               onClick={() => setViewMode("flashcard")}
-              className={`h-11 flex items-center gap-2 px-4 rounded-xl text-sm sm:text-base transition-all border-2 cursor-pointer ${
+              className={`h-9 flex items-center gap-1.5 px-3.5 rounded-xl text-xs sm:text-sm transition-all border cursor-pointer ${
                 viewMode === "flashcard"
                   ? "bg-amber-500 text-white border-amber-600 shadow-2xs"
                   : "bg-slate-50 text-slate-600 border-slate-200 hover:text-amber-950"
               }`}
             >
-              <Layers size={16} />
+              <Layers size={14} />
               <span>{ui.vocabPage.focusBtn}</span>
             </button>
           </div>
@@ -661,21 +871,22 @@ export default function VocabularyModule({
             선택한 조건의 단어가 없습니다.
           </h3>
           <p className="text-xs text-slate-500">
-            학년 필터나 주제 카테고리를 &lsquo;전체&rsquo;로 변경해 보세요!
+            출판사 필터나 주제 카테고리를 &lsquo;전체&rsquo;로 변경해 보세요!
           </p>
           <button
             onClick={() => {
-              setSelectedGrade("all");
+              setSearchQuery("");
+              handlePublisherChange("all");
               setSelectedCategory("All");
             }}
-            className="px-4 py-2 bg-amber-50 text-amber-900 border border-amber-200 font-bold rounded-xl text-xs hover:bg-amber-100 transition-colors"
+            className="px-4 py-2 bg-amber-50 text-amber-900 border border-amber-200 font-bold rounded-xl text-xs hover:bg-amber-100 transition-colors cursor-pointer"
           >
             전체 단어 다시 보기
           </button>
         </div>
       ) : viewMode === "grid" ? (
         /* 3D Flashcard Grid - Spacious and Inviting */
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 sm:gap-7">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
           {finalFilteredWords.map((word) => (
             <VocabCard
               key={word.id}

@@ -79,6 +79,11 @@ export interface TextbookLessonMatch {
   defaultSlotId?: string;
   /** Textbook-specific interactive slot-substitution builder when structure differs from the card default */
   slotPractice?: SentenceSlotPractice;
+  /** Grammar focus label (Grade 4+ textbook alignment) */
+  grammarFocus?: string;
+  grammarFocusKo?: string;
+  /** Phonics focus label for the textbook unit (if specified) */
+  phonicsFocus?: string;
 }
 
 export interface SentenceSlotOption {
@@ -108,6 +113,8 @@ export interface SentencePattern {
   grade: Grade;
   curriculumCategory: string;
   topicTitleEn?: string;
+  grammarFocus?: string;
+  grammarFocusKo?: string;
   /** Clean spoken canonical sentences without `[name]` / `___` placeholders */
   canonicalSentences?: string[];
   /** Matched Grade 3 textbook publisher/lesson entries */

@@ -13,10 +13,18 @@ import {
   Check,
   Headphones,
   Puzzle,
+  BookOpen,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
-import { Grade, ViewId, VoiceGender } from "@/lib/types";
+import { Grade, PublisherId, ViewId, VoiceGender } from "@/lib/types";
 import { speakText, type SpeakOptions } from "@/lib/tts";
 import { tGrade } from "@/utils/gradeLanguage";
+import { GRADE3_PUBLISHERS } from "@/lib/data";
+import {
+  getGrade4PublisherLessons,
+  GRADE4_SOUND_WORLDS,
+} from "@/data/grade4Textbooks";
 import {
   ALPHABET_STROKE_ORDER,
   SingleCaseStroke,
@@ -275,6 +283,12 @@ export default function PhonicsModule({
   );
   const [quizStreak, setQuizStreak] = useState<number>(0);
   const [quizScore, setQuizScore] = useState<number>(0);
+
+  // Grade 4 Textbook Phonics Accordion & Publisher Filter
+  const [isG4TextbookPhonicsOpen, setIsG4TextbookPhonicsOpen] =
+    useState<boolean>(false);
+  const [selectedG4PhonicsPub, setSelectedG4PhonicsPub] =
+    useState<PublisherId>("mirae");
 
   // Reset default tab, category, and practice indices whenever the user switches Grade:
   // - 3rd Grade: Default to the A–Z Alphabet Flashcards ("alphabet")
@@ -654,8 +668,164 @@ export default function PhonicsModule({
       {/* TAB 1: GRADE-SPECIFIC PHONICS CURRICULUM PROGRESSION          */}
       {/* ═════════════════════════════════════════════════════════════ */}
       {activeTab === "curriculum" && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 sm:gap-7">
-          {filteredRules.map((rule) => {
+        <div className="space-y-6">
+          {/* Collapsible Grade 4 Textbook Publisher · Lesson Phonics Map */}
+          {grade === 4 && (
+            <div className="bg-white rounded-3xl border-2 border-amber-200/90 shadow-xs overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setIsG4TextbookPhonicsOpen((o) => !o)}
+                aria-expanded={isG4TextbookPhonicsOpen}
+                className="w-full px-6 py-4 flex items-center justify-between gap-3 bg-gradient-to-r from-amber-50/90 via-yellow-50/70 to-orange-50/60 hover:bg-amber-50 transition-colors cursor-pointer text-left"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <BookOpen size={20} className="text-amber-600 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-base sm:text-lg font-bold text-slate-900">
+                      📚 4학년 교과서 출판사 · 단원별 파닉스 / 소리 (Textbook Phonics)
+                    </div>
+                    <div className="text-xs sm:text-sm text-slate-600">
+                      8종 교과서 단원별 목표 음가와 핵심 단어를 클릭해 바로 들어보세요
+                    </div>
+                  </div>
+                </div>
+                <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white border border-amber-200 text-xs sm:text-sm font-bold text-amber-900 shrink-0">
+                  <span>{isG4TextbookPhonicsOpen ? "접기" : "펼치기"}</span>
+                  {isG4TextbookPhonicsOpen ? (
+                    <ChevronUp size={16} />
+                  ) : (
+                    <ChevronDown size={16} />
+                  )}
+                </span>
+              </button>
+
+              {isG4TextbookPhonicsOpen && (
+                <div className="p-5 sm:p-6 border-t border-amber-100 space-y-5 bg-white">
+                  <div className="flex flex-wrap gap-2">
+                    {GRADE3_PUBLISHERS.map((pub) => (
+                      <button
+                        key={pub.id}
+                        type="button"
+                        onClick={() => setSelectedG4PhonicsPub(pub.id)}
+                        className={`px-3 py-1.5 rounded-xl border text-xs sm:text-sm font-bold cursor-pointer transition-all ${
+                          selectedG4PhonicsPub === pub.id
+                            ? pub.activeClass
+                            : pub.badgeClass
+                        }`}
+                      >
+                        {pub.shortKo}
+                      </button>
+                    ))}
+                  </div>
+
+                  {selectedG4PhonicsPub === "cheonjae-lee" && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      {GRADE4_SOUND_WORLDS.map((sw) => (
+                        <div
+                          key={sw.id}
+                          className="rounded-2xl border-2 border-orange-200/80 bg-orange-50/50 p-4 space-y-2.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-extrabold text-orange-800">
+                              {sw.unit}
+                            </span>
+                            <span
+                              className="px-2 py-0.5 rounded-lg bg-white border border-orange-200 text-xs font-bold text-slate-900 font-english"
+                              style={{ fontFamily: "'Fredoka', sans-serif" }}
+                            >
+                              {sw.phonics}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-600 leading-snug">
+                            {sw.noteKo}
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {sw.sampleWords.map((w, wi) => {
+                              const sid = `g4sw-${sw.id}-${w}-${wi}`;
+                              return (
+                                <button
+                                  key={`${w}-${wi}`}
+                                  type="button"
+                                  onClick={(e) => speak(w, sid, e)}
+                                  className={`px-2 py-0.5 rounded-lg border text-xs font-bold cursor-pointer font-english ${
+                                    activeSpeech === sid
+                                      ? "bg-amber-500 text-white border-amber-600"
+                                      : "bg-white text-slate-800 border-orange-200 hover:bg-amber-50"
+                                  }`}
+                                  style={{ fontFamily: "'Fredoka', sans-serif" }}
+                                >
+                                  {w}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {(() => {
+                    const lessons = getGrade4PublisherLessons(selectedG4PhonicsPub);
+                    const hasPhonicsTags = lessons.some((l) => Boolean(l.phonics));
+                    return (
+                      <div className="space-y-3">
+                        {!hasPhonicsTags && selectedG4PhonicsPub !== "cheonjae-lee" && (
+                          <div className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-xs sm:text-sm text-slate-600">
+                            이 출판사는 단원별 음가 표기가 별도로 없어 단원별 핵심 단어로 발음을 연습해요.
+                          </div>
+                        )}
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                          {lessons.map((l) => (
+                            <div
+                              key={`${l.publisherId}-L${l.lesson}`}
+                              className="rounded-2xl border border-slate-200 bg-slate-50/50 p-3.5 space-y-2"
+                            >
+                              <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <span className="text-xs font-bold text-slate-800">
+                                  L{l.lesson} {l.title}
+                                </span>
+                                {l.phonics && (
+                                  <span
+                                    className="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold font-english"
+                                    style={{ fontFamily: "'Fredoka', sans-serif" }}
+                                  >
+                                    {l.phonics}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex flex-wrap gap-1">
+                                {l.keyWords.map((w) => {
+                                  const sid = `g4tp-${l.publisherId}-${l.lesson}-${w}`;
+                                  return (
+                                    <button
+                                      key={w}
+                                      type="button"
+                                      onClick={(e) => speak(w, sid, e)}
+                                      className={`px-2 py-0.5 rounded-md border text-xs font-semibold cursor-pointer font-english ${
+                                        activeSpeech === sid
+                                          ? "bg-amber-500 text-white border-amber-600"
+                                          : "bg-white text-slate-700 border-slate-200 hover:bg-amber-50"
+                                      }`}
+                                      style={{ fontFamily: "'Fredoka', sans-serif" }}
+                                    >
+                                      {w}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 sm:gap-7">
+            {filteredRules.map((rule) => {
             const isRuleSpeaking = activeSpeech === `rule-${rule.id}`;
             return (
               <div
@@ -849,6 +1019,7 @@ export default function PhonicsModule({
               </div>
             );
           })}
+          </div>
         </div>
       )}
 

@@ -8,6 +8,7 @@ import {
   GRADE3_PUBLISHERS,
   GRADE3_PUBLISHER_MAP,
 } from "@/data/grade3SentencePatterns";
+import { GRADE4_SENTENCE_PATTERNS } from "@/data/grade4SentencePatterns";
 // Import shared types for local use; re-export for backward compatibility
 import type {
   Grade,
@@ -213,59 +214,8 @@ export const SENTENCE_PATTERNS: SentencePattern[] = [
   // ── 3학년 핵심 패턴 (2022 개정 8종 교과서 통합 매핑)
   ...GRADE3_SENTENCE_PATTERNS,
 
-  // ── 4학년 핵심 패턴
-  {
-    id: "g4-p1",
-    pattern: "Can you ___? — Yes, I can.",
-    korean: "~할 수 있나요? — 네, 할 수 있어요.",
-    grade: 4,
-    curriculumCategory: "능력 묻고 답하기",
-    slotPractice: {
-      templateEn: "Can you {slot}? — Yes, I can.",
-      baseKorean: "[ ___ ] 할 수 있나요? — 네, 할 수 있어요.",
-      slotLabelKo: "할 수 있는 동작 고르기",
-      slotLabelBilingual: "Choose an action · 동작 바꾸기",
-      slotLabelEn: "Choose an action to swap in",
-      options: [
-        { id: "swim", english: "swim", korean: "수영하다", emoji: "🏊", fullKorean: "수영할 수 있나요? — 네, 할 수 있어요." },
-        { id: "bike", english: "ride a bike", korean: "자전거 타다", emoji: "🚲", fullKorean: "자전거를 탈 수 있나요? — 네, 탈 수 있어요." },
-        { id: "piano", english: "play the piano", korean: "피아노 치다", emoji: "🎹", fullKorean: "피아노를 칠 수 있나요? — 네, 칠 수 있어요." },
-        { id: "sing", english: "sing a song", korean: "노래 부르다", emoji: "🎤", fullKorean: "노래를 부를 수 있나요? — 네, 부를 수 있어요." },
-      ],
-    },
-    examples: [
-      { english: "Can you swim well? — Yes, I can.", korean: "수영 잘할 수 있나요? — 네, 할 수 있어요.", emoji: "🏊" },
-      { english: "Can you ride a bike? — Yes, I can.", korean: "자전거 탈 수 있나요? — 네, 탈 수 있어요.", emoji: "🚲" },
-      { english: "Can you play the piano? — No, I can't.", korean: "피아노 칠 수 있나요? — 아니요, 못 쳐요.", emoji: "🎹" },
-    ],
-    teacherTip: "조동사 'Can' 다음에는 동사 원래 모양(원형)이 온다는 점을 기억하세요!",
-  },
-  {
-    id: "g4-p2",
-    pattern: "What's your favorite ___?",
-    korean: "가장 좋아하는 ~은 무엇인가요?",
-    grade: 4,
-    curriculumCategory: "선호 묻고 답하기",
-    slotPractice: {
-      templateEn: "What's your favorite {slot}?",
-      baseKorean: "가장 좋아하는 [ ___ ]은(는) 무엇인가요?",
-      slotLabelKo: "주제 단어 바꿔 넣기",
-      slotLabelBilingual: "Swap a topic · 주제 바꾸기",
-      slotLabelEn: "Choose a topic to swap in",
-      options: [
-        { id: "food", english: "food", korean: "음식", emoji: "🍞", fullKorean: "가장 좋아하는 음식이 무엇인가요?" },
-        { id: "animal", english: "animal", korean: "동물", emoji: "🐶", fullKorean: "가장 좋아하는 동물이 무엇인가요?" },
-        { id: "color", english: "color", korean: "색깔", emoji: "🎨", fullKorean: "가장 좋아하는 색깔이 무엇인가요?" },
-        { id: "subject", english: "subject", korean: "과목", emoji: "📚", fullKorean: "가장 좋아하는 과목이 무엇인가요?" },
-      ],
-    },
-    examples: [
-      { english: "What's your favorite food? — I like bread.", korean: "가장 좋아하는 음식이 뭐예요? — 빵을 좋아해요.", emoji: "🍞" },
-      { english: "What's your favorite animal? — I like dogs.", korean: "제일 좋아하는 동물이 뭐예요? — 강아지를 좋아해요.", emoji: "🐶" },
-      { english: "What's your favorite day? — Friday!", korean: "가장 좋아하는 요일이 뭐예요? — 금요일이에요!", emoji: "🎉" },
-    ],
-    teacherTip: "친구의 취향과 관심사를 물어보며 친해지는 대화를 나눠보세요!",
-  },
+  // ── 4학년 핵심 패턴 (2022 개정 8종 교과서 90단원 통합 매핑)
+  ...GRADE4_SENTENCE_PATTERNS,
 
   // ── 5학년 핵심 패턴
   {

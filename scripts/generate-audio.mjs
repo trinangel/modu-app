@@ -247,32 +247,34 @@ function collectPhonics() {
   return { chantByLetter, examples };
 }
 
-function collectGrade3PatternSentences(existingVocabSentenceKeys, extraSentences = []) {
-  const srcPath = path.join(ROOT_DIR, "data", "grade3SentencePatterns.ts");
-  if (!fs.existsSync(srcPath)) return { sentences: [], reusedFromVocab: [] };
-  const src = fs.readFileSync(srcPath, "utf8");
-
+function collectPatternSentences(existingVocabSentenceKeys, extraSentences = []) {
   const candidates = [];
   const push = (raw) => {
     const clean = raw.replace(/\\"/g, '"').trim().replace(/\s+/g, " ");
     if (clean) candidates.push(clean);
   };
 
-  for (const m of src.matchAll(/canonicalSentences:\s*\[([^\]]*)\]/g)) {
-    for (const s of m[1].matchAll(/"((?:[^"\\]|\\.)*)"/g)) push(s[1]);
-  }
-  for (const m of src.matchAll(/spokenSentence:\s*"((?:[^"\\]|\\.)*)"/g)) {
-    push(m[1]);
-  }
-  for (const m of src.matchAll(/examples:\s*\[([\s\S]*?)\],\s*\r?\n\s*teacherTip:/g)) {
-    for (const e of m[1].matchAll(/english:\s*"((?:[^"\\]|\\.)*)"/g)) push(e[1]);
-  }
-  for (const m of src.matchAll(
-    /templateEn:\s*"((?:[^"\\]|\\.)*)"[\s\S]*?options:\s*\[([\s\S]*?)\]/g
-  )) {
-    const tpl = m[1].replace(/\\"/g, '"');
-    for (const opt of m[2].matchAll(/\{\s*id:[^}]*?english:\s*"((?:[^"\\]|\\.)*)"/g)) {
-      push(tpl.replace("{slot}", opt[1].replace(/\\"/g, '"')));
+  for (const file of ["grade3SentencePatterns.ts", "grade4SentencePatterns.ts"]) {
+    const srcPath = path.join(ROOT_DIR, "data", file);
+    if (!fs.existsSync(srcPath)) continue;
+    const src = fs.readFileSync(srcPath, "utf8");
+
+    for (const m of src.matchAll(/canonicalSentences:\s*\[([^\]]*)\]/g)) {
+      for (const s of m[1].matchAll(/"((?:[^"\\]|\\.)*)"/g)) push(s[1]);
+    }
+    for (const m of src.matchAll(/spokenSentence:\s*"((?:[^"\\]|\\.)*)"/g)) {
+      push(m[1]);
+    }
+    for (const m of src.matchAll(/examples:\s*\[([\s\S]*?)\],\s*\r?\n\s*teacherTip:/g)) {
+      for (const e of m[1].matchAll(/english:\s*"((?:[^"\\]|\\.)*)"/g)) push(e[1]);
+    }
+    for (const m of src.matchAll(
+      /templateEn:\s*"((?:[^"\\]|\\.)*)"[\s\S]*?options:\s*\[([\s\S]*?)\]/g
+    )) {
+      const tpl = m[1].replace(/\\"/g, '"');
+      for (const opt of m[2].matchAll(/\{\s*id:[^}]*?english:\s*"((?:[^"\\]|\\.)*)"/g)) {
+        push(tpl.replace("{slot}", opt[1].replace(/\\"/g, '"')));
+      }
     }
   }
 
@@ -301,30 +303,67 @@ function collectGrade3PatternSentences(existingVocabSentenceKeys, extraSentences
 async function collectTextbookAudio() {
   const load = (file) =>
     import(pathToFileURL(path.join(ROOT_DIR, "data", file)).href);
-  const tb = await load("grade3Textbooks.ts");
-  const pat = await load("grade3SentencePatterns.ts");
+  const tb3 = await load("grade3Textbooks.ts");
+  const pat3 = await load("grade3SentencePatterns.ts");
+  const tb4 = await load("grade4Textbooks.ts");
+  const pat4 = await load("grade4SentencePatterns.ts");
   const words = new Map(); // slug -> text
   const sentences = [];
 
-  for (const l of tb.GRADE3_TEXTBOOK_LESSONS) {
-    for (const w of tb.getLessonSpeakableWords(l)) words.set(toWordAudioSlug(w), w);
-    for (const s of tb.getLessonSentences(l)) sentences.push(s);
+  for (const l of tb3.GRADE3_TEXTBOOK_LESSONS) {
+    for (const w of tb3.getLessonSpeakableWords(l)) {
+      const slug = toWordAudioSlug(w);
+      if (slug && !words.has(slug)) words.set(slug, w);
+    }
+    for (const s of tb3.getLessonSentences(l)) sentences.push(s);
   }
-  // Per-textbook-lesson slot sentences (must mirror SentencesModule: >= 2 options)
-  for (const p of pat.GRADE3_SENTENCE_PATTERNS) {
+  for (const p of pat3.GRADE3_SENTENCE_PATTERNS) {
     for (const m of p.textbookMatches ?? []) {
-      const l = tb.findTextbookLesson(m.publisherId, m.lessonOrder);
+      const l = tb3.findTextbookLesson(m.publisherId, m.lessonOrder);
       if (!l) continue;
       const sp = m.slotPractice ?? p.slotPractice;
       if (!sp) continue;
-      const kind = tb.slotKindFor(p.id, sp.templateEn);
+      const kind = tb3.slotKindFor(p.id, sp.templateEn);
       if (!kind) continue;
-      const opts = tb.getLessonSlotWords(kind, l);
+      const opts = tb3.getLessonSlotWords(kind, l);
       if (opts.length < 2) continue;
       for (const o of opts) sentences.push(sp.templateEn.replace("{slot}", o.english));
     }
   }
-  return { words, sentences, lessonCount: tb.GRADE3_TEXTBOOK_LESSONS.length };
+
+  for (const l of tb4.GRADE4_TEXTBOOK_LESSONS) {
+    for (const w of tb4.getGrade4SpeakableWords(l)) {
+      const slug = toWordAudioSlug(w);
+      if (slug && !words.has(slug)) words.set(slug, w);
+    }
+    for (const s of tb4.getGrade4LessonSentences(l)) sentences.push(s);
+  }
+  for (const sw of tb4.GRADE4_SOUND_WORLDS) {
+    for (const w of sw.sampleWords) {
+      const slug = toWordAudioSlug(w);
+      if (slug && !words.has(slug)) words.set(slug, w);
+    }
+  }
+  for (const p of pat4.GRADE4_SENTENCE_PATTERNS) {
+    for (const m of p.textbookMatches ?? []) {
+      const l = tb4.findGrade4Lesson(m.publisherId, m.lessonOrder);
+      if (!l) continue;
+      const sp = m.slotPractice ?? p.slotPractice;
+      if (!sp) continue;
+      const kind = tb4.grade4SlotKindFor(p.id, sp.templateEn);
+      if (!kind) continue;
+      const opts = tb4.getGrade4LessonSlotWords(kind, l);
+      if (opts.length < 2) continue;
+      for (const o of opts) sentences.push(sp.templateEn.replace("{slot}", o.english));
+    }
+  }
+
+  return {
+    words,
+    sentences,
+    lessonCount:
+      tb3.GRADE3_TEXTBOOK_LESSONS.length + tb4.GRADE4_TEXTBOOK_LESSONS.length,
+  };
 }
 
 let REUSED_FROM_VOCAB = [];
@@ -338,7 +377,7 @@ async function buildTasks() {
   );
   const textbook = await collectTextbookAudio();
   const { sentences: patternSentences, reusedFromVocab } =
-    collectGrade3PatternSentences(existingVocabSentenceKeys, textbook.sentences);
+    collectPatternSentences(existingVocabSentenceKeys, textbook.sentences);
   REUSED_FROM_VOCAB = reusedFromVocab;
   const { chantByLetter, examples } = collectPhonics();
   const tasks = [];
@@ -367,7 +406,7 @@ async function buildTasks() {
   for (const e of examples) {
     add("words", toWordAudioSlug(e.word), formatSpokenText(e.word), HINTS.word, VOICE_SETTINGS, e.word);
   }
-  // Grade 3 textbook key words share the same single `words/` bank (deduplicated by slug)
+  // Grade 3 & Grade 4 textbook key words share the same single `words/` bank (deduplicated by slug)
   for (const [slug, text] of textbook.words) {
     add("words", slug, formatSpokenText(text), HINTS.word, VOICE_SETTINGS, text);
   }

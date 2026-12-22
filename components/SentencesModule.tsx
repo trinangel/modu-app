@@ -7,8 +7,11 @@ import {
   ChevronUp,
   MessageCircle,
   RotateCcw,
-  Sparkles,
   BookOpen,
+  GraduationCap,
+  HelpCircle,
+  X,
+  Play,
 } from "lucide-react";
 import { Grade, ViewId, VoiceGender } from "@/lib/types";
 import { speakText } from "@/lib/tts";
@@ -16,7 +19,6 @@ import {
   SENTENCE_PATTERNS,
   SentencePattern,
   SentenceSlotOption,
-  SentenceSlotPractice,
   GRADE3_PUBLISHERS,
   GRADE3_PUBLISHER_MAP,
   PublisherId,
@@ -26,11 +28,30 @@ import {
 import {
   findTextbookLesson,
   getLessonSentences,
-  getLessonSlotWords,
-  slotKindFor,
+  getPublisherLessons,
   type TextbookLesson,
 } from "@/data/grade3Textbooks";
+import {
+  findGrade4Lesson,
+  getGrade4LessonSentences,
+  getGrade4PublisherLessons,
+  GRADE4_TEXTBOOK_LESSONS,
+  GRADE4_GRAMMAR_CATEGORIES,
+  type Grade4GrammarCategory,
+  type Grade4TextbookLesson,
+} from "@/data/grade4Textbooks";
+import {
+  cleanKoreanDisplay,
+  formatTeacherTipLines,
+  getSentenceTypeBadge,
+  getSubPatternsForCard,
+  getSubPatternsForGrade4GrammarLesson,
+  translateTextbookExpression,
+  type SubPatternPractice,
+} from "@/lib/sentencePracticeUi";
 import { getGradeUiCopy, tGrade } from "@/utils/gradeLanguage";
+
+const PUBLISHER_STORAGE_KEY = "modu-sentence-publisher";
 
 interface Props {
   grade: Grade;
@@ -39,99 +60,64 @@ interface Props {
 }
 
 interface SentenceTheme {
-  headerBorder: string;
   headerIcon: string;
-  tipBg: string;
-  tipBorder: string;
-  tipText: string;
   cardActive: string;
   cardHover: string;
-  headerHover: string;
-  patternBadge: string;
   slotEmpty: string;
   slotFilled: string;
   chipActive: string;
   chipHover: string;
-  previewBg: string;
-  repeatPromptBg: string;
+  segActive: string;
 }
 
 const GRADE_SENTENCE_THEMES: Record<Grade, SentenceTheme> = {
-  // 3rd Grade: Soft Pastel Red / Coral
   3: {
-    headerBorder: "border-rose-200",
-    headerIcon: "bg-rose-100 text-rose-600 shadow-rose-100",
-    tipBg: "bg-gradient-to-r from-rose-50/90 via-amber-50/70 to-orange-50/70",
-    tipBorder: "border-rose-200/80",
-    tipText: "text-rose-950",
-    cardActive: "border-rose-300 shadow-md ring-2 ring-rose-100",
-    cardHover: "border-slate-200 hover:border-rose-200",
-    headerHover: "hover:bg-rose-50/40",
-    patternBadge: "from-rose-400 to-orange-400",
-    slotEmpty: "bg-rose-100 text-rose-800 border-rose-300",
-    slotFilled: "bg-rose-500 text-white border-rose-600",
-    chipActive: "bg-rose-500 text-white border-rose-600 shadow-sm",
-    chipHover: "bg-white border-rose-200/90 hover:border-rose-400 hover:bg-rose-50/60",
-    previewBg: "from-rose-50/70 via-white to-amber-50/50 border-rose-200",
-    repeatPromptBg: "bg-rose-50/80 border-rose-200 text-rose-900",
+    headerIcon: "bg-rose-100 text-rose-600",
+    cardActive: "border-rose-300 shadow-sm",
+    cardHover: "border-slate-200/90 hover:border-rose-200",
+    slotEmpty: "bg-rose-50/90 text-rose-700 border-dashed border-rose-300 hover:bg-rose-100/70",
+    slotFilled: "bg-rose-500 text-white border-rose-600 hover:bg-rose-600",
+    chipActive: "bg-rose-500 text-white border-rose-600 shadow-xs",
+    chipHover: "bg-slate-50/80 text-slate-800 border-slate-200 hover:border-rose-300 hover:bg-rose-50/60",
+    segActive: "bg-rose-500 text-white shadow-xs",
   },
-  // 4th Grade: Soft Pastel Yellow / Amber
   4: {
-    headerBorder: "border-amber-200",
-    headerIcon: "bg-amber-100 text-amber-700 shadow-amber-100",
-    tipBg: "bg-gradient-to-r from-amber-50/95 via-yellow-50/80 to-orange-50/60",
-    tipBorder: "border-amber-200/90",
-    tipText: "text-amber-950",
-    cardActive: "border-amber-300 shadow-md ring-2 ring-amber-100",
-    cardHover: "border-slate-200 hover:border-amber-200",
-    headerHover: "hover:bg-amber-50/40",
-    patternBadge: "from-amber-400 to-orange-400",
-    slotEmpty: "bg-amber-100 text-amber-900 border-amber-300",
-    slotFilled: "bg-amber-500 text-white border-amber-600",
-    chipActive: "bg-amber-500 text-white border-amber-600 shadow-sm",
-    chipHover: "bg-white border-amber-200/90 hover:border-amber-400 hover:bg-amber-50/60",
-    previewBg: "from-amber-50/70 via-white to-yellow-50/50 border-amber-200",
-    repeatPromptBg: "bg-amber-50/90 border-amber-200 text-amber-950",
+    headerIcon: "bg-amber-100 text-amber-700",
+    cardActive: "border-amber-300 shadow-sm",
+    cardHover: "border-slate-200/90 hover:border-amber-200",
+    slotEmpty: "bg-amber-50/90 text-amber-800 border-dashed border-amber-300 hover:bg-amber-100/70",
+    slotFilled: "bg-amber-500 text-white border-amber-600 hover:bg-amber-600",
+    chipActive: "bg-amber-500 text-white border-amber-600 shadow-xs",
+    chipHover: "bg-slate-50/80 text-slate-800 border-slate-200 hover:border-amber-300 hover:bg-amber-50/60",
+    segActive: "bg-amber-500 text-white shadow-xs",
   },
-  // 5th Grade: Soft Pastel Green / Emerald
   5: {
-    headerBorder: "border-emerald-200",
-    headerIcon: "bg-emerald-100 text-emerald-700 shadow-emerald-100",
-    tipBg: "bg-gradient-to-r from-emerald-50/90 via-teal-50/70 to-lime-50/70",
-    tipBorder: "border-emerald-200/80",
-    tipText: "text-emerald-950",
-    cardActive: "border-emerald-300 shadow-md ring-2 ring-emerald-100",
-    cardHover: "border-slate-200 hover:border-emerald-200",
-    headerHover: "hover:bg-emerald-50/40",
-    patternBadge: "from-emerald-500 to-teal-500",
-    slotEmpty: "bg-emerald-100 text-emerald-900 border-emerald-300",
-    slotFilled: "bg-emerald-600 text-white border-emerald-700",
-    chipActive: "bg-emerald-600 text-white border-emerald-700 shadow-sm",
-    chipHover: "bg-white border-emerald-200/90 hover:border-emerald-400 hover:bg-emerald-50/60",
-    previewBg: "from-emerald-50/70 via-white to-teal-50/50 border-emerald-200",
-    repeatPromptBg: "bg-emerald-50/80 border-emerald-200 text-emerald-950",
+    headerIcon: "bg-emerald-100 text-emerald-700",
+    cardActive: "border-emerald-300 shadow-sm",
+    cardHover: "border-slate-200/90 hover:border-emerald-200",
+    slotEmpty: "bg-emerald-50/90 text-emerald-800 border-dashed border-emerald-300 hover:bg-emerald-100/70",
+    slotFilled: "bg-emerald-600 text-white border-emerald-700 hover:bg-emerald-700",
+    chipActive: "bg-emerald-600 text-white border-emerald-700 shadow-xs",
+    chipHover: "bg-slate-50/80 text-slate-800 border-slate-200 hover:border-emerald-300 hover:bg-emerald-50/60",
+    segActive: "bg-emerald-600 text-white shadow-xs",
   },
-  // 6th Grade: Soft Pastel Blue / Sky
   6: {
-    headerBorder: "border-sky-200",
-    headerIcon: "bg-sky-100 text-sky-700 shadow-sky-100",
-    tipBg: "bg-gradient-to-r from-sky-50/90 via-blue-50/70 to-indigo-50/70",
-    tipBorder: "border-sky-200/80",
-    tipText: "text-sky-950",
-    cardActive: "border-sky-300 shadow-md ring-2 ring-sky-100",
-    cardHover: "border-slate-200 hover:border-sky-200",
-    headerHover: "hover:bg-sky-50/40",
-    patternBadge: "from-sky-500 to-indigo-500",
-    slotEmpty: "bg-sky-100 text-sky-900 border-sky-300",
-    slotFilled: "bg-sky-600 text-white border-sky-700",
-    chipActive: "bg-sky-600 text-white border-sky-700 shadow-sm",
-    chipHover: "bg-white border-sky-200/90 hover:border-sky-400 hover:bg-sky-50/60",
-    previewBg: "from-sky-50/70 via-white to-indigo-50/50 border-sky-200",
-    repeatPromptBg: "bg-sky-50/80 border-sky-200 text-sky-950",
+    headerIcon: "bg-sky-100 text-sky-700",
+    cardActive: "border-sky-300 shadow-sm",
+    cardHover: "border-slate-200/90 hover:border-sky-200",
+    slotEmpty: "bg-sky-50/90 text-sky-800 border-dashed border-sky-300 hover:bg-sky-100/70",
+    slotFilled: "bg-sky-600 text-white border-sky-700 hover:bg-sky-700",
+    chipActive: "bg-sky-600 text-white border-sky-700 shadow-xs",
+    chipHover: "bg-slate-50/80 text-slate-800 border-slate-200 hover:border-sky-300 hover:bg-sky-50/60",
+    segActive: "bg-sky-600 text-white shadow-xs",
   },
 };
 
-// ── Textbook-lesson driven slot options (fill-in-the-blank from a lesson's Key Words) ──
+const VALID_PUBLISHER_IDS = new Set<PublisherId>(
+  GRADE3_PUBLISHERS.map((p) => p.id)
+);
+
+// ── Vocabulary Lookup for Slot Chip Korean & Emoji ──────────────────────────
 const VOCAB_LOOKUP = (() => {
   const m = new Map<string, { korean: string; emoji: string }>();
   for (const w of vocabularyData) {
@@ -143,79 +129,34 @@ const VOCAB_LOOKUP = (() => {
   return m;
 })();
 
-function buildLessonSlotPractice(
-  patternId: string,
-  base: SentenceSlotPractice,
-  lesson: TextbookLesson
-): SentenceSlotPractice | null {
-  const kind = slotKindFor(patternId, base.templateEn);
-  if (!kind) return null;
-  const words = getLessonSlotWords(kind, lesson);
-  if (words.length < 2) return null;
-  const options: SentenceSlotOption[] = words.map((w) => {
-    const v = VOCAB_LOOKUP.get(w.word.toLowerCase());
-    const korean = v?.korean ?? w.word;
-    return {
-      id: w.word.toLowerCase(),
-      english: w.english,
-      korean,
-      emoji: v?.emoji ?? "💬",
-      fullKorean: base.baseKorean.replace("[ ___ ]", korean),
-    };
-  });
-  return { ...base, options };
-}
-
-function getActiveSlotPractice(
-  p: SentencePattern,
-  match: TextbookLessonMatch | null | undefined
-): SentenceSlotPractice | undefined {
-  const base = match?.slotPractice ?? p.slotPractice;
-  if (!base) return undefined;
-  if (!match) return base;
-  const lesson = findTextbookLesson(match.publisherId, match.lessonOrder);
-  return (lesson ? buildLessonSlotPractice(p.id, base, lesson) : null) ?? base;
-}
-
-function resolveDefaultSlotId(
-  p: SentencePattern,
-  match: TextbookLessonMatch
-): string | null {
-  const sp = getActiveSlotPractice(p, match);
-  if (!sp) return null;
-  const target = match.spokenSentence.trim().toLowerCase();
-  const hit = sp.options.find(
-    (o) => sp.templateEn.replace("{slot}", o.english).toLowerCase() === target
-  );
-  if (hit) return hit.id;
-  if (match.defaultSlotId && sp.options.some((o) => o.id === match.defaultSlotId)) {
-    return match.defaultSlotId;
-  }
-  return null;
-}
-
 function formatPatternFrame(pattern: string): string {
-  return pattern.replace(/___/g, "[ ___ ]");
+  return pattern.replace(/___/g, "___");
 }
 
-function buildSpokenSentence(
-  pattern: SentencePattern,
-  slotPractice: SentenceSlotPractice | undefined,
-  option: SentenceSlotOption | null
-): string {
-  if (slotPractice) {
-    if (option) {
-      return slotPractice.templateEn.replace("{slot}", option.english);
-    }
-    if (pattern.canonicalSentences && pattern.canonicalSentences.length > 0) {
-      return pattern.canonicalSentences[0];
-    }
-    return slotPractice.templateEn.replace(
-      "{slot}",
-      slotPractice.options[0]?.english ?? ""
+function resolveDefaultOptionForSub(
+  sub: SubPatternPractice,
+  match: TextbookLessonMatch | null | undefined
+): string | null {
+  if (match) {
+    const target = match.spokenSentence.trim().toLowerCase();
+    const hit = sub.options.find(
+      (o) => sub.templateEn.replace("{slot}", o.english).toLowerCase() === target
     );
+    if (hit) return hit.id;
+    if (
+      match.defaultSlotId &&
+      sub.options.some((o) => o.id === match.defaultSlotId)
+    ) {
+      return match.defaultSlotId;
+    }
   }
-  return pattern.canonicalSentences?.[0] ?? pattern.pattern.replace(/___/g, "");
+  return sub.defaultOptionId ?? null;
+}
+
+interface LessonGroupItem {
+  groupKey: string;
+  pattern: SentencePattern;
+  match: TextbookLessonMatch;
 }
 
 interface VariantGroup {
@@ -251,9 +192,7 @@ function groupTextbookVariants(
   return [...groups.values()];
 }
 
-export default function SentencesModule({
-  grade,
-}: Props) {
+export default function SentencesModule({ grade }: Props) {
   const ui = useMemo(() => getGradeUiCopy(grade), [grade]);
   const theme = GRADE_SENTENCE_THEMES[grade] ?? GRADE_SENTENCE_THEMES[3];
 
@@ -267,11 +206,30 @@ export default function SentencesModule({
     [gradePatterns]
   );
 
+  const [sectionMode, setSectionMode] = useState<"patterns" | "grammar">(
+    "patterns"
+  );
   const [selectedPublisher, setSelectedPublisher] = useState<
     PublisherId | "all"
   >("all");
+  const [selectedLessonNo, setSelectedLessonNo] = useState<number | "all">(
+    "all"
+  );
+  const [grammarCategory, setGrammarCategory] = useState<
+    Grade4GrammarCategory | "all"
+  >("all");
+  const [showTipPopover, setShowTipPopover] = useState<boolean>(false);
+  const [openGrammarNotes, setOpenGrammarNotes] = useState<
+    Record<string, boolean>
+  >({});
+  const [grammarSlots, setGrammarSlots] = useState<
+    Record<string, string | null>
+  >({});
   const [selectedLessonByPattern, setSelectedLessonByPattern] = useState<
     Record<string, number | null>
+  >({});
+  const [collapsedLessons, setCollapsedLessons] = useState<
+    Record<string, boolean>
   >({});
   const [openVariants, setOpenVariants] = useState<Record<string, boolean>>({});
   const [expanded, setExpanded] = useState<string | null>(
@@ -282,49 +240,112 @@ export default function SentencesModule({
   >({});
   const [activeSpeech, setActiveSpeech] = useState<string | null>(null);
 
-  const publisherLessonCounts = useMemo(() => {
-    const counts = new Map<PublisherId, number>();
-    for (const p of gradePatterns) {
-      for (const m of p.textbookMatches ?? []) {
-        counts.set(m.publisherId, (counts.get(m.publisherId) ?? 0) + 1);
-      }
-    }
-    return counts;
-  }, [gradePatterns]);
-
-  const filteredPatterns = useMemo(() => {
-    if (selectedPublisher === "all" || !hasTextbookMapping) {
-      return gradePatterns;
-    }
-    const minLessonOrder = (pattern: SentencePattern): number => {
-      const orders = (pattern.textbookMatches ?? [])
-        .filter((m) => m.publisherId === selectedPublisher)
-        .map((m) => m.lessonOrder);
-      return orders.length > 0 ? Math.min(...orders) : Number.MAX_SAFE_INTEGER;
-    };
-    return gradePatterns
-      .filter((p) =>
-        p.textbookMatches?.some((m) => m.publisherId === selectedPublisher)
-      )
-      .slice()
-      .sort((a, b) => minLessonOrder(a) - minLessonOrder(b));
-  }, [gradePatterns, hasTextbookMapping, selectedPublisher]);
-
-  // Reset publisher filter, per-card lessons, and variant toggles when switching grades
+  // Hydrate saved textbook publisher preference cleanly after mount
   useEffect(() => {
-    setSelectedPublisher("all");
+    try {
+      const saved = localStorage.getItem(PUBLISHER_STORAGE_KEY);
+      if (saved && VALID_PUBLISHER_IDS.has(saved as PublisherId)) {
+        setSelectedPublisher(saved as PublisherId);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  // Reset grade-specific transient controls when switching grades (preserve persisted publisher)
+  useEffect(() => {
+    setSectionMode("patterns");
+    setSelectedLessonNo("all");
+    setGrammarCategory("all");
+    setShowTipPopover(false);
+    setOpenGrammarNotes({});
+    setGrammarSlots({});
+    setCollapsedLessons({});
+    setOpenVariants({});
     setSelectedLessonByPattern({});
     setSelectedSlots({});
-    setOpenVariants({});
   }, [grade]);
 
-  // Keep an active visible pattern expanded whenever the filtered list changes
+  // Reset per-lesson transient overrides when publisher/lesson filters change
+  useEffect(() => {
+    setCollapsedLessons({});
+    setSelectedLessonByPattern({});
+    setSelectedSlots({});
+  }, [selectedPublisher, selectedLessonNo]);
+
+  // Lesson list for the inline Lesson Chip Bar (Grades 3 & 4)
+  const publisherLessons = useMemo(() => {
+    if (selectedPublisher === "all") return [];
+    if (grade === 4) {
+      return getGrade4PublisherLessons(selectedPublisher).map((l) => ({
+        lesson: l.lesson,
+        title: l.title,
+      }));
+    }
+    if (grade === 3) {
+      return getPublisherLessons(selectedPublisher).map((l) => ({
+        lesson: l.lesson,
+        title: l.title,
+      }));
+    }
+    return [];
+  }, [grade, selectedPublisher]);
+
+  // When a specific publisher is selected (Grade 3 or 4), flatten into exact L1, L2... lesson groups
+  const lessonGroups = useMemo<LessonGroupItem[]>(() => {
+    if (selectedPublisher === "all" || !hasTextbookMapping) return [];
+    const items: LessonGroupItem[] = [];
+    for (const p of gradePatterns) {
+      for (const m of p.textbookMatches ?? []) {
+        if (m.publisherId !== selectedPublisher) continue;
+        if (selectedLessonNo !== "all" && m.lessonOrder !== selectedLessonNo) {
+          continue;
+        }
+        items.push({
+          groupKey: `${p.id}::${m.publisherId}::L${m.lessonOrder}`,
+          pattern: p,
+          match: m,
+        });
+      }
+    }
+    items.sort((a, b) => a.match.lessonOrder - b.match.lessonOrder);
+    return items;
+  }, [gradePatterns, hasTextbookMapping, selectedPublisher, selectedLessonNo]);
+
+  // Keep a visible pattern expanded in All-publishers canonical view
   useEffect(() => {
     setExpanded((prev) => {
-      if (prev && filteredPatterns.some((p) => p.id === prev)) return prev;
-      return filteredPatterns[0]?.id || null;
+      if (prev && gradePatterns.some((p) => p.id === prev)) return prev;
+      return gradePatterns[0]?.id || null;
     });
-  }, [filteredPatterns]);
+  }, [gradePatterns]);
+
+  const filteredGrammarLessons = useMemo(() => {
+    return GRADE4_TEXTBOOK_LESSONS.filter((l) => {
+      if (selectedPublisher !== "all" && l.publisherId !== selectedPublisher)
+        return false;
+      if (selectedLessonNo !== "all" && l.lesson !== selectedLessonNo)
+        return false;
+      if (grammarCategory !== "all" && l.grammarCategory !== grammarCategory)
+        return false;
+      return true;
+    });
+  }, [selectedPublisher, selectedLessonNo, grammarCategory]);
+
+  // Lookup matching Grade 4 SentencePattern + TextbookLessonMatch for each Grade 4 lesson
+  const grade4PatternByLessonKey = useMemo(() => {
+    const map = new Map<
+      string,
+      { pattern: SentencePattern; match: TextbookLessonMatch }
+    >();
+    if (grade !== 4) return map;
+    for (const p of gradePatterns) {
+      for (const m of p.textbookMatches ?? []) {
+        map.set(`${m.publisherId}-${m.lessonOrder}`, { pattern: p, match: m });
+      }
+    }
+    return map;
+  }, [grade, gradePatterns]);
 
   const speak = useCallback((text: string, id: string) => {
     setActiveSpeech(id);
@@ -349,801 +370,1462 @@ export default function SentencesModule({
     const nextPub =
       pubId !== "all" && selectedPublisher === pubId ? "all" : pubId;
     setSelectedPublisher(nextPub);
-    if (nextPub === "all") {
-      setSelectedLessonByPattern({});
-      setSelectedSlots({});
-      return;
+    setSelectedLessonNo("all");
+    try {
+      localStorage.setItem(PUBLISHER_STORAGE_KEY, nextPub);
+    } catch {
+      // ignore storage errors
     }
-    const nextLessons: Record<string, number | null> = {};
-    const nextSlots: Record<string, string | null> = {};
-    for (const p of gradePatterns) {
-      const mIdx = (p.textbookMatches ?? []).findIndex(
-        (m) => m.publisherId === nextPub
-      );
-      if (mIdx >= 0 && p.textbookMatches) {
-        nextLessons[p.id] = mIdx;
-        nextSlots[p.id] = resolveDefaultSlotId(p, p.textbookMatches[mIdx]);
-      } else {
-        nextLessons[p.id] = null;
-        nextSlots[p.id] = null;
-      }
-    }
-    setSelectedLessonByPattern(nextLessons);
-    setSelectedSlots(nextSlots);
   };
 
   const handleToggleCardLesson = (pattern: SentencePattern, mIdx: number) => {
     const isAlreadyActive = selectedLessonByPattern[pattern.id] === mIdx;
-    if (isAlreadyActive) {
-      setSelectedLessonByPattern((prev) => ({
-        ...prev,
-        [pattern.id]: null,
-      }));
-      setSelectedSlots((prev) => ({
-        ...prev,
-        [pattern.id]: null,
-      }));
-      return;
-    }
-    const match = pattern.textbookMatches?.[mIdx];
     setSelectedLessonByPattern((prev) => ({
       ...prev,
-      [pattern.id]: mIdx,
+      [pattern.id]: isAlreadyActive ? null : mIdx,
     }));
-    setSelectedSlots((prev) => ({
-      ...prev,
-      [pattern.id]: match ? resolveDefaultSlotId(pattern, match) : null,
-    }));
-    setExpanded(pattern.id);
+    setSelectedSlots((prev) => {
+      const next = { ...prev };
+      const prefix = `${pattern.id}::`;
+      for (const k of Object.keys(next)) {
+        if (k.startsWith(prefix)) delete next[k];
+      }
+      return next;
+    });
+    if (!isAlreadyActive) setExpanded(pattern.id);
   };
 
-  const handleSelectSlot = (
-    pattern: SentencePattern,
-    slotPractice: SentenceSlotPractice | undefined,
-    option: SentenceSlotOption
-  ) => {
-    setSelectedSlots((prev) => ({
-      ...prev,
-      [pattern.id]: option.id,
-    }));
-    const fullSentence = buildSpokenSentence(pattern, slotPractice, option);
-    speak(fullSentence, `slot-${pattern.id}`);
-  };
+  const renderSentenceTypeCard = ({
+    cardId,
+    sub,
+    defaultMatch,
+    slotMap,
+    setSlotMap,
+    speechPrefix,
+  }: {
+    cardId: string;
+    sub: SubPatternPractice;
+    defaultMatch?: TextbookLessonMatch | null;
+    slotMap: Record<string, string | null>;
+    setSlotMap: React.Dispatch<
+      React.SetStateAction<Record<string, string | null>>
+    >;
+    speechPrefix: string;
+  }) => {
+    const defaultOptId = resolveDefaultOptionForSub(sub, defaultMatch);
+    const activeOptId =
+      slotMap[cardId] !== undefined ? slotMap[cardId] : defaultOptId;
+    const activeOption =
+      sub.options.find((o) => o.id === activeOptId) ?? null;
+    const spoken = activeOption
+      ? sub.templateEn.replace("{slot}", activeOption.english)
+      : sub.templateEn.replace("{slot}", sub.options[0]?.english ?? "");
+    const speechId = `${speechPrefix}-${cardId}`;
+    const isSpeaking = activeSpeech === speechId;
+    const parts = sub.templateEn.split("{slot}");
+    const badge = getSentenceTypeBadge(sub);
 
-  const handleClearSlot = (patternId: string) => {
-    setSelectedSlots((prev) => ({
-      ...prev,
-      [patternId]: null,
-    }));
-  };
-
-  return (
-    <div className="space-y-6 animate-bounce-in">
-      {/* Sub-Page Header */}
+    return (
       <div
-        className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-6 sm:p-8 rounded-3xl border shadow-sm ${theme.headerBorder}`}
+        key={cardId}
+        className="bg-white rounded-2xl border border-slate-200/90 hover:border-amber-200/90 p-4 sm:p-5 shadow-2xs space-y-3 transition-colors"
       >
-        <div className="flex items-center gap-4">
-          <div
-            className={`w-14 h-14 rounded-2xl flex items-center justify-center shadow-md shrink-0 ${theme.headerIcon}`}
+        {/* Small sentence-type badge + role */}
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`inline-flex items-center px-2.5 py-0.5 rounded-lg border text-[11px] font-bold ${badge.badgeClass}`}
           >
-            <MessageCircle size={28} />
-          </div>
-          <div>
-            <h2 className="text-2xl sm:text-3xl font-normal text-slate-900 tracking-tight">
-              {ui.sentencesPage.headerTitle(grade)}
-            </h2>
-            <p className="text-sm sm:text-base text-slate-500">
-              {ui.sentencesPage.headerSub}
-            </p>
-          </div>
+            {badge.label}
+          </span>
+          <span className="text-xs font-medium text-slate-400">
+            {sub.shortLabelKo}
+          </span>
         </div>
-      </div>
 
-      {/* Encouraging Listen & Repeat Note Banner */}
-      <div
-        className={`${theme.tipBg} border-2 ${theme.tipBorder} rounded-3xl p-5 sm:p-6 flex items-center gap-4 shadow-2xs`}
-      >
-        <div
-          className={`w-12 h-12 rounded-2xl bg-white border flex items-center justify-center shrink-0 shadow-2xs ${theme.headerBorder} ${theme.tipText}`}
-        >
-          <Volume2 size={24} />
-        </div>
-        <div className="space-y-0.5">
-          <div className={`text-base sm:text-lg ${theme.tipText}`}>
-            {tGrade(
-              grade,
-              "🎧 듣고 따라 읽기 팁 (Listen & Repeat!)",
-              "🎧 Listen & Repeat · 단어를 바꿔 넣으며 따라 읽어보세요!",
-              "🎧 Listen & Repeat Practice Tip!"
-            )}
-          </div>
-          <p className="text-sm sm:text-base text-slate-700 break-keep">
-            {tGrade(
-              grade,
-              "빈칸 [ ___ ]에 들어갈 단어 칩을 톡 눌러 문장을 완성해 보세요! 바뀐 문장의 원어민 소리를 듣고 큰 소리로 2~3번 따라 읽으며 익혀요.",
-              "Tap any word chip below to swap it into the [ ___ ] blank, listen to the new sentence, and repeat it out loud 2–3 times! 단어 칩을 눌러 문장을 바꿔 읽어요.",
-              "Click any word chip to fill in the [ ___ ] slot, hear the full sentence spoken aloud, and repeat it softly at your own pace!"
-            )}
-          </p>
-        </div>
-      </div>
-
-      {/* Publisher Filter Bar (for textbook-aligned grades) */}
-      {hasTextbookMapping && (
-        <div className="bg-white rounded-3xl border-2 border-slate-200/80 p-4 sm:p-5 shadow-2xs space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-sm sm:text-base font-bold text-slate-800">
-              <BookOpen size={18} className="text-rose-500 shrink-0" />
-              <span>교과서 출판사별 모아보기</span>
-              <span className="text-xs sm:text-sm font-normal text-slate-500">
-                2022 개정 3학년 8종 교과서 (출판사를 누르면 단원 순서대로 보여요)
-              </span>
-            </div>
-            {selectedPublisher !== "all" && (
+        {/* Hero Interactive Sentence + Single Audio Button */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div
+              className="text-2xl sm:text-3xl font-bold text-slate-900 leading-snug flex flex-wrap items-center gap-x-2 gap-y-1.5 font-english"
+              style={{ fontFamily: "'Fredoka', sans-serif" }}
+            >
+              {parts[0] && <span>{parts[0]}</span>}
               <button
                 type="button"
-                onClick={() => handleSelectGlobalPublisher("all")}
-                className="text-xs font-bold text-rose-600 hover:text-rose-700 px-2.5 py-1 rounded-lg bg-rose-50 border border-rose-200 cursor-pointer"
+                onClick={() => {
+                  if (activeOption) {
+                    setSlotMap((prev) => ({ ...prev, [cardId]: null }));
+                  }
+                }}
+                title={
+                  activeOption
+                    ? "눌러서 빈칸 비우기"
+                    : "아래 단어 칩을 눌러 채워보세요"
+                }
+                className={`inline-flex items-center gap-1.5 px-3.5 py-0.5 rounded-2xl border-2 transition-all cursor-pointer ${
+                  activeOption ? theme.slotFilled : theme.slotEmpty
+                }`}
               >
-                전체 보기 ({gradePatterns.length}주제)
+                {activeOption ? (
+                  <>
+                    <span>{activeOption.emoji}</span>
+                    <span>{activeOption.english}</span>
+                  </>
+                ) : (
+                  <span>___</span>
+                )}
               </button>
-            )}
+              {parts[1] && <span>{parts[1]}</span>}
+            </div>
+
+            <div className="text-sm sm:text-base text-slate-500 font-medium mt-1">
+              {activeOption ? activeOption.fullKorean : sub.emptyKorean}
+            </div>
           </div>
 
-          <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => speak(spoken, speechId)}
+            className={`modu-tactile-btn h-10 sm:h-11 px-4 rounded-2xl flex items-center justify-center gap-2 text-sm font-bold shrink-0 cursor-pointer transition-all self-start sm:self-center ${
+              isSpeaking
+                ? "bg-blue-600 text-white ring-4 ring-blue-200 scale-103"
+                : "bg-blue-500 hover:bg-blue-600 text-white shadow-2xs"
+            }`}
+          >
+            <Volume2
+              size={17}
+              className={isSpeaking ? "animate-bounce" : ""}
+            />
+            <span>
+              {tGrade(grade, "문장 듣기", "문장 듣기", "Listen")}
+            </span>
+          </button>
+        </div>
+
+        {/* Grammatically Matching Word-Swap Chips */}
+        <div className="flex flex-wrap items-center gap-2">
+          {sub.options.map((opt) => {
+            const isSel = activeOptId === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  setSlotMap((prev) => ({ ...prev, [cardId]: opt.id }));
+                  speak(
+                    sub.templateEn.replace("{slot}", opt.english),
+                    speechId
+                  );
+                }}
+                className={`modu-tactile-btn px-3 py-1.5 rounded-2xl border-2 inline-flex items-center gap-1.5 cursor-pointer text-sm font-bold transition-all ${
+                  isSel ? theme.chipActive : theme.chipHover
+                }`}
+              >
+                <span className="text-base leading-none">{opt.emoji}</span>
+                <span
+                  className="font-english"
+                  style={{ fontFamily: "'Fredoka', sans-serif" }}
+                >
+                  {opt.english}
+                </span>
+                <span
+                  className={`text-xs font-medium ${
+                    isSel ? "text-white/90" : "text-slate-500"
+                  }`}
+                >
+                  {opt.korean}
+                </span>
+              </button>
+            );
+          })}
+
+          {activeOption && (
+            <button
+              type="button"
+              onClick={() =>
+                setSlotMap((prev) => ({ ...prev, [cardId]: null }))
+              }
+              className="h-9 px-2.5 rounded-xl text-xs text-slate-400 hover:text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1 cursor-pointer transition-colors"
+              title="빈칸 비우기"
+            >
+              <RotateCcw size={13} />
+              <span>비우기</span>
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  const tipCopy = tGrade(
+    grade,
+    "빈칸 [ ___ ]에 단어 칩을 눌러 문장을 완성하고, 듣기 버튼으로 원어민 발음을 2~3번 따라 읽어보세요.",
+    "Tap a word chip to fill in the [ ___ ] blank, then listen and repeat the sentence out loud.",
+    "Click any word chip to complete the sentence, listen to it aloud, and repeat at your own pace."
+  );
+
+  return (
+    <div className="space-y-4 animate-bounce-in">
+      {/* ── 1. Compact Inline Header & Tip Popover ───────────────────── */}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+            {grade === 4 ? (
+              <div
+                role="tablist"
+                aria-label="4학년 문장 패턴 / 문법 전환"
+                className="inline-flex items-center p-1 rounded-2xl bg-white/90 border border-amber-200/90 shadow-2xs"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={sectionMode === "patterns"}
+                  onClick={() => setSectionMode("patterns")}
+                  className={`px-3.5 sm:px-4 h-9 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap ${
+                    sectionMode === "patterns"
+                      ? theme.segActive
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <MessageCircle size={15} />
+                  <span>4학년 문장 패턴 ({gradePatterns.length})</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={sectionMode === "grammar"}
+                  onClick={() => setSectionMode("grammar")}
+                  className={`px-3.5 sm:px-4 h-9 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer transition-all whitespace-nowrap ${
+                    sectionMode === "grammar"
+                      ? "bg-indigo-600 text-white shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <GraduationCap size={15} />
+                  <span>4학년 문법 정리 ({GRADE4_TEXTBOOK_LESSONS.length})</span>
+                </button>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2.5">
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${theme.headerIcon}`}
+                >
+                  <MessageCircle size={19} />
+                </div>
+                <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+                  {ui.sentencesPage.headerTitle(grade)}
+                </h2>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowTipPopover((v) => !v)}
+              aria-expanded={showTipPopover}
+              title="학습 방법 보기"
+              className={`w-7 h-7 rounded-full border inline-flex items-center justify-center cursor-pointer transition-colors shrink-0 ${
+                showTipPopover
+                  ? "bg-slate-800 text-white border-slate-900"
+                  : "bg-white/85 text-slate-500 border-slate-200 hover:text-slate-800 hover:border-slate-300"
+              }`}
+            >
+              <HelpCircle size={14} />
+            </button>
+
+            <span className="hidden lg:inline text-xs text-slate-500 truncate max-w-[440px]">
+              {tipCopy}
+            </span>
+          </div>
+
+          <div className="text-xs font-semibold text-slate-500 ml-auto">
+            {grade === 4 && sectionMode === "grammar"
+              ? `${filteredGrammarLessons.length}개 단원`
+              : selectedPublisher !== "all" && hasTextbookMapping
+              ? `${lessonGroups.length}개 단원`
+              : `${gradePatterns.length}개 패턴`}
+          </div>
+        </div>
+
+        {showTipPopover && (
+          <div className="flex items-center justify-between gap-3 rounded-2xl bg-white/95 border border-slate-200 px-4 py-2.5 text-xs sm:text-sm text-slate-700 shadow-xs animate-bounce-in">
+            <span>🎧 {tipCopy}</span>
+            <button
+              type="button"
+              onClick={() => setShowTipPopover(false)}
+              className="text-slate-400 hover:text-slate-700 p-0.5 cursor-pointer shrink-0"
+              aria-label="도움말 닫기"
+            >
+              <X size={15} />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* ── 2. Unified Single-Row Filter Strip (Grades 3 & 4) ────────── */}
+      {hasTextbookMapping && (
+        <div className="bg-white/85 backdrop-blur-xs rounded-2xl border border-slate-200/80 px-3 sm:px-4 py-2.5 space-y-2 shadow-2xs">
+          {/* Publisher Selector Row */}
+          <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap no-scrollbar">
+            <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-500 pr-1.5 shrink-0">
+              <BookOpen size={14} className="text-slate-400" />
+              <span>{grade}학년 교과서</span>
+            </span>
             <button
               type="button"
               onClick={() => handleSelectGlobalPublisher("all")}
-              className={`px-3 py-1.5 rounded-xl border text-xs sm:text-sm font-bold transition-all cursor-pointer ${
+              className={`h-8 px-3 rounded-xl border text-xs font-bold cursor-pointer transition-all shrink-0 ${
                 selectedPublisher === "all"
-                  ? "bg-slate-800 text-white border-slate-900 shadow-xs"
+                  ? "bg-slate-800 text-white border-slate-900 shadow-2xs"
                   : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
               }`}
             >
-              전체 (8종 · {gradePatterns.length}주제)
+              전체
             </button>
             {GRADE3_PUBLISHERS.map((pub) => {
               const isSelected = selectedPublisher === pub.id;
-              const lessonCount = publisherLessonCounts.get(pub.id) ?? 0;
               return (
                 <button
                   key={pub.id}
                   type="button"
                   onClick={() => handleSelectGlobalPublisher(pub.id)}
-                  className={`px-3 py-1.5 rounded-xl border text-xs sm:text-sm font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+                  className={`h-8 px-3 rounded-xl border text-xs font-bold cursor-pointer transition-all shrink-0 ${
                     isSelected ? pub.activeClass : pub.badgeClass
                   }`}
                 >
-                  <span>{pub.shortKo}</span>
-                  <span
-                    className={`text-[11px] px-1.5 py-0.2 rounded-md ${
-                      isSelected
-                        ? "bg-white/25 text-white"
-                        : "bg-white/80 text-slate-600"
-                    }`}
-                  >
-                    {lessonCount}
-                  </span>
+                  {pub.shortKo}
                 </button>
               );
             })}
           </div>
+
+          {/* Inline Lesson Chip Bar (when a specific publisher is selected) */}
+          {selectedPublisher !== "all" && publisherLessons.length > 0 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap no-scrollbar pt-1.5 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setSelectedLessonNo("all")}
+                className={`h-7 px-2.5 rounded-lg border text-xs font-bold cursor-pointer shrink-0 transition-colors ${
+                  selectedLessonNo === "all"
+                    ? "bg-slate-700 text-white border-slate-800"
+                    : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                }`}
+              >
+                전체 단원
+              </button>
+              {publisherLessons.map((l) => {
+                const isSel = selectedLessonNo === l.lesson;
+                return (
+                  <button
+                    key={l.lesson}
+                    type="button"
+                    title={`L${l.lesson} ${l.title}`}
+                    onClick={() =>
+                      setSelectedLessonNo((prev) =>
+                        prev === l.lesson ? "all" : l.lesson
+                      )
+                    }
+                    className={`h-7 px-2.5 rounded-lg border text-xs font-bold cursor-pointer shrink-0 transition-colors ${
+                      isSel
+                        ? GRADE3_PUBLISHER_MAP[selectedPublisher].activeClass
+                        : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                    }`}
+                  >
+                    L{l.lesson}
+                    {isSel ? ` · ${l.title}` : ""}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Single Horizontally Scrollable Grammar Category Row (Grade 4 Grammar only) */}
+          {grade === 4 && sectionMode === "grammar" && (
+            <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap no-scrollbar pt-1.5 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setGrammarCategory("all")}
+                className={`h-7 px-2.5 rounded-lg border text-xs font-bold cursor-pointer shrink-0 transition-colors ${
+                  grammarCategory === "all"
+                    ? "bg-indigo-600 text-white border-indigo-700"
+                    : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                }`}
+              >
+                전체 문법 (12)
+              </button>
+              {GRADE4_GRAMMAR_CATEGORIES.map((gc) => {
+                const isSel = grammarCategory === gc.id;
+                return (
+                  <button
+                    key={gc.id}
+                    type="button"
+                    onClick={() =>
+                      setGrammarCategory((prev) =>
+                        prev === gc.id ? "all" : gc.id
+                      )
+                    }
+                    className={`h-7 px-2.5 rounded-lg border text-xs font-bold cursor-pointer inline-flex items-center gap-1 shrink-0 transition-colors ${
+                      isSel
+                        ? "bg-indigo-600 text-white border-indigo-700 shadow-2xs"
+                        : "bg-white text-slate-700 border-slate-200 hover:bg-indigo-50"
+                    }`}
+                  >
+                    <span>{gc.emoji}</span>
+                    <span>{gc.labelKo}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
-      {/* Patterns Accordion List */}
-      <div className="space-y-5">
-        {filteredPatterns.map((p, idx) => {
-          const isExpanded = expanded === p.id;
-          const activeLessonIdx = selectedLessonByPattern[p.id] ?? null;
-          const activeMatch =
-            activeLessonIdx !== null
-              ? p.textbookMatches?.[activeLessonIdx] ?? null
-              : null;
-          const activePub = activeMatch
-            ? GRADE3_PUBLISHER_MAP[activeMatch.publisherId]
-            : null;
-          const activeSlotPractice = getActiveSlotPractice(p, activeMatch);
-          const activeLesson = activeMatch
-            ? findTextbookLesson(activeMatch.publisherId, activeMatch.lessonOrder)
-            : null;
-          const exampleItems = (() => {
-            if (!activeLesson) return p.examples;
-            const koreanBySentence = new Map<string, string>();
-            const emojiBySentence = new Map<string, string>();
-            for (const ex of p.examples) {
-              koreanBySentence.set(ex.english.toLowerCase(), ex.korean);
-              emojiBySentence.set(ex.english.toLowerCase(), ex.emoji);
-            }
-            for (const tm of p.textbookMatches ?? []) {
-              koreanBySentence.set(tm.spokenSentence.toLowerCase(), tm.korean);
-            }
-            return getLessonSentences(activeLesson).map((s) => ({
-              english: s,
-              korean: koreanBySentence.get(s.toLowerCase()) ?? "",
-              emoji: emojiBySentence.get(s.toLowerCase()) ?? "💬",
-            }));
-          })();
-          const displayPattern = activeMatch?.patternFrame ?? p.pattern;
-          const displayKorean = activeMatch ? activeMatch.korean : p.korean;
+      {/* ── 3A. Grade 4 Grammar Tab (Grouped Per Lesson, Every Sentence Type Visible) ── */}
+      {grade === 4 && sectionMode === "grammar" && (
+        <div className="space-y-5">
+          {filteredGrammarLessons.map((gl: Grade4TextbookLesson) => {
+            const lessonKey = `${gl.publisherId}-L${gl.lesson}`;
+            const pub = GRADE3_PUBLISHER_MAP[gl.publisherId];
+            const gCat = GRADE4_GRAMMAR_CATEGORIES.find(
+              (c) => c.id === gl.grammarCategory
+            );
+            const linked = grade4PatternByLessonKey.get(
+              `${gl.publisherId}-${gl.lesson}`
+            );
+            const gSubPatterns = getSubPatternsForGrade4GrammarLesson(
+              gl,
+              linked?.pattern.id,
+              linked?.match,
+              VOCAB_LOOKUP
+            );
+            const sentences = getGrade4LessonSentences(gl);
+            const fallbackHeroSentence = sentences[0] ?? gl.title;
+            const isCollapsed = Boolean(collapsedLessons[`g4g::${lessonKey}`]);
 
-          const activeOptionId = selectedSlots[p.id] ?? null;
-          const activeOption =
-            activeSlotPractice?.options.find((o) => o.id === activeOptionId) ??
-            null;
-          const headerSpokenSentence =
-            activeMatch?.spokenSentence ??
-            buildSpokenSentence(p, activeSlotPractice, activeOption);
-          const slotSpokenSentence = buildSpokenSentence(
-            p,
-            activeSlotPractice,
-            activeOption
-          );
-          const isSlotSpeaking = activeSpeech === `slot-${p.id}`;
-          const variantGroups = groupTextbookVariants(p.textbookMatches);
-          const isVariantsOpen =
-            openVariants[p.id] ??
-            (selectedPublisher !== "all" &&
-              variantGroups.some((g) =>
-                g.matches.some((m) => m.publisherId === selectedPublisher)
-              ));
-          const topicNumber = String(
-            gradePatterns.findIndex((gp) => gp.id === p.id) + 1 || idx + 1
-          ).padStart(2, "0");
-
-          // Split English slot template into [before, after] around `{slot}`
-          const templateParts = activeSlotPractice
-            ? activeSlotPractice.templateEn.split("{slot}")
-            : [displayPattern];
-
-          return (
-            <div
-              key={p.id}
-              className={`bg-white rounded-3xl border-2 transition-all shadow-xs overflow-hidden ${
-                isExpanded ? theme.cardActive : theme.cardHover
-              }`}
-            >
-              {/* Pattern Header */}
-              <div
-                className={`flex items-start justify-between p-5 sm:p-7 cursor-pointer transition-colors gap-4 flex-wrap sm:flex-nowrap ${theme.headerHover}`}
-                onClick={() => setExpanded(isExpanded ? null : p.id)}
+            return (
+              <section
+                key={lessonKey}
+                className="rounded-3xl border border-slate-200/80 bg-slate-50/55 p-3.5 sm:p-4 space-y-3"
               >
-                <div className="space-y-2.5 min-w-0 flex-1">
-                  <div className="flex items-center gap-3 flex-wrap">
-                    <span className="inline-flex items-center justify-center px-2.5 py-1 rounded-xl bg-slate-100 border border-slate-200 text-xs font-extrabold text-slate-600 tabular-nums shrink-0">
-                      {topicNumber}
+                {/* Lesson Header */}
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() =>
+                    setCollapsedLessons((prev) => ({
+                      ...prev,
+                      [`g4g::${lessonKey}`]: !isCollapsed,
+                    }))
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setCollapsedLessons((prev) => ({
+                        ...prev,
+                        [`g4g::${lessonKey}`]: !isCollapsed,
+                      }));
+                    }
+                  }}
+                  className="flex flex-wrap items-center justify-between gap-2 px-1 cursor-pointer select-none"
+                >
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <span
+                      className={`px-2.5 py-0.5 rounded-lg border text-xs font-bold ${
+                        selectedPublisher === gl.publisherId
+                          ? pub.activeClass
+                          : pub.badgeClass
+                      }`}
+                    >
+                      {pub.shortKo} L{gl.lesson}
                     </span>
-                    <div
-                      className={`px-4 sm:px-5 py-2 rounded-2xl bg-gradient-to-r ${theme.patternBadge} text-white font-bold text-base sm:text-xl shadow-sm font-english break-words`}
+                    <span
+                      className="font-bold text-slate-900 text-sm sm:text-base font-english"
                       style={{ fontFamily: "'Fredoka', sans-serif" }}
                     >
-                      {formatPatternFrame(displayPattern)}
-                    </div>
-                    <div className="min-w-0">
-                      <div
-                        className="text-slate-900 font-bold text-lg sm:text-2xl font-korean"
-                        style={{ fontFamily: "'Poor Story', sans-serif" }}
-                      >
-                        {displayKorean}
-                      </div>
-                      <div className="text-xs sm:text-sm text-slate-500">
-                        {p.curriculumCategory}
-                        {p.topicTitleEn ? ` (${p.topicTitleEn})` : ""} ·{" "}
-                        {ui.sentencesPage.examplesCount(p.examples.length)}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Clickable Textbook Publisher & Lesson Badges (syncs card sentence structure) */}
-                  {p.textbookMatches && p.textbookMatches.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 pt-0.5">
-                      {p.textbookMatches.map((match, mIdx) => {
-                        const pub = GRADE3_PUBLISHER_MAP[match.publisherId];
-                        const isActiveLesson = activeLessonIdx === mIdx;
-                        const isDimmed =
-                          (activeLessonIdx !== null && !isActiveLesson) ||
-                          (activeLessonIdx === null &&
-                            selectedPublisher !== "all" &&
-                            selectedPublisher !== match.publisherId);
-                        return (
-                          <button
-                            key={`${match.publisherId}-${match.lesson}-${mIdx}`}
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleToggleCardLesson(p, mIdx);
-                            }}
-                            title={`${pub.nameKo} ${match.lesson}: "${match.title}" (클릭하여 문장 구조 적용)`}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold transition-all cursor-pointer ${
-                              isActiveLesson ? pub.activeClass : pub.badgeClass
-                            } ${isDimmed ? "opacity-50 hover:opacity-100" : ""}`}
-                          >
-                            <span>
-                              {pub.shortKo} {match.lesson}
-                            </span>
-                            {match.isExplicitVariant && (
-                              <span
-                                className={`text-[10px] px-1 py-0.2 rounded ${
-                                  isActiveLesson
-                                    ? "bg-white/25 text-white"
-                                    : "bg-white/90 text-rose-700 border border-rose-200"
-                                }`}
-                              >
-                                변형
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2.5 ml-auto">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      speak(headerSpokenSentence, `pat-${p.id}`);
-                    }}
-                    className={`w-12 h-12 rounded-xl flex items-center justify-center transition-all cursor-pointer ${
-                      activeSpeech === `pat-${p.id}`
-                        ? "bg-blue-600 text-white ring-4 ring-blue-200 scale-105"
-                        : "bg-blue-50 text-blue-600 hover:bg-blue-500 hover:text-white border border-blue-200"
-                    }`}
-                    title="문장 발음 듣기"
-                  >
-                    <Volume2
-                      size={22}
-                      className={
-                        activeSpeech === `pat-${p.id}` ? "animate-bounce" : ""
-                      }
-                    />
-                  </button>
-
-                  <div className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center text-slate-400">
-                    {isExpanded ? (
-                      <ChevronUp size={22} />
-                    ) : (
-                      <ChevronDown size={22} />
+                      {gl.title}
+                    </span>
+                    {gCat && (
+                      <span className="text-xs text-slate-500">
+                        · {gCat.emoji} {gCat.labelKo}
+                      </span>
+                    )}
+                    {gl.phonics && (
+                      <span className="text-xs font-semibold text-amber-800 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200/70">
+                        🔤 {gl.phonics}
+                      </span>
                     )}
                   </div>
+                  <div className="flex items-center gap-2 shrink-0 ml-auto">
+                    {gSubPatterns.length > 0 && (
+                      <span className="text-[11px] font-bold text-slate-400">
+                        문장 {gSubPatterns.length}개
+                      </span>
+                    )}
+                    <span className="w-7 h-7 rounded-lg bg-white border border-slate-200/80 flex items-center justify-center text-slate-400">
+                      {isCollapsed ? (
+                        <ChevronDown size={15} />
+                      ) : (
+                        <ChevronUp size={15} />
+                      )}
+                    </span>
+                  </div>
                 </div>
-              </div>
 
-              {/* Expanded Interactive Slot-Substitution Studio & Examples */}
-              {isExpanded && (
-                <div className="px-6 sm:px-7 pb-7 pt-4 space-y-5 bg-gradient-to-b from-white to-slate-50/40 border-t border-slate-100 animate-bounce-in">
-                  {/* Guided Slot-Substitution Builder */}
-                  {activeSlotPractice && (
-                    <div
-                      className={`rounded-3xl border-2 bg-gradient-to-br p-5 sm:p-6 space-y-4 ${theme.previewBg}`}
-                    >
-                      {/* Top Row: Practice Badge + Active Textbook Indicator + Reset Slot Button */}
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-slate-200/80 text-xs sm:text-sm text-slate-700 shadow-2xs">
-                            <Sparkles size={14} className="text-amber-500" />
-                            <span>
-                              {tGrade(
-                                grade,
-                                activeSlotPractice.slotLabelKo,
-                                activeSlotPractice.slotLabelBilingual,
-                                activeSlotPractice.slotLabelEn
-                              )}
-                            </span>
-                          </span>
-                          {activeMatch && activePub && (
-                            <span
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-bold ${activePub.activeClass}`}
-                            >
-                              <span>
-                                {activePub.shortKo} {activeMatch.lesson} 적용 중
-                              </span>
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-1.5">
-                          {activeMatch && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedLessonByPattern((prev) => ({
-                                  ...prev,
-                                  [p.id]: null,
-                                }));
-                                handleClearSlot(p.id);
-                              }}
-                              className="inline-flex items-center gap-1 h-8 px-2.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-xs text-slate-600 cursor-pointer transition-colors"
-                            >
-                              <span>기본 패턴으로</span>
-                            </button>
-                          )}
-                          {activeOption && (
-                            <button
-                              type="button"
-                              onClick={() => handleClearSlot(p.id)}
-                              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-xs sm:text-sm text-slate-600 cursor-pointer transition-colors"
-                            >
-                              <RotateCcw size={13} />
-                              <span>
-                                {tGrade(
-                                  grade,
-                                  "[ ___ ] 비우기",
-                                  "Reset [ ___ ]",
-                                  "Reset Blank"
-                                )}
-                              </span>
-                            </button>
-                          )}
-                        </div>
+                {!isCollapsed && (
+                  <div className="space-y-3">
+                    {/* Separate Interactive Cards for Every Sentence Type */}
+                    {gSubPatterns.length > 0 ? (
+                      <div className="space-y-2.5">
+                        {gSubPatterns.map((sub, si) =>
+                          renderSentenceTypeCard({
+                            cardId: `${lessonKey}::${sub.id}`,
+                            sub,
+                            defaultMatch: si === 0 ? linked?.match : null,
+                            slotMap: grammarSlots,
+                            setSlotMap: setGrammarSlots,
+                            speechPrefix: "gslot",
+                          })
+                        )}
                       </div>
-
-                      {/* Live Preview Sentence + Korean Meaning + Listen CTA */}
-                      <div className="bg-white rounded-2xl border-2 border-slate-200/80 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-2xs">
-                        <div className="space-y-1.5 min-w-0">
-                          {/* English Sentence Frame with Highlighted Slot */}
+                    ) : (
+                      <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
                           <div
-                            className="text-xl sm:text-3xl font-bold text-slate-900 leading-relaxed flex flex-wrap items-center gap-x-2 gap-y-1 font-english"
+                            className="text-2xl sm:text-3xl font-bold text-slate-900 font-english"
                             style={{ fontFamily: "'Fredoka', sans-serif" }}
                           >
-                            <span>{templateParts[0]}</span>
-                            <span
-                              key={activeOption?.id ?? "empty"}
-                              className={`inline-flex items-center gap-1.5 px-3.5 py-0.5 rounded-xl border-2 transition-all animate-bounce-in ${
-                                activeOption
-                                  ? theme.slotFilled
-                                  : theme.slotEmpty
-                              }`}
-                            >
-                              {activeOption ? (
-                                <>
-                                  <span>{activeOption.emoji}</span>
-                                  <span>{activeOption.english}</span>
-                                </>
-                              ) : (
-                                <span>[ ___ ]</span>
-                              )}
-                            </span>
-                            {templateParts[1] && <span>{templateParts[1]}</span>}
+                            {fallbackHeroSentence}
                           </div>
-
-                          {/* Updated Korean Translation */}
-                          <div
-                            className="text-base sm:text-xl font-bold text-slate-700 font-korean"
-                            style={{ fontFamily: "'Poor Story', sans-serif" }}
-                          >
-                            {activeOption
-                              ? activeOption.fullKorean
-                              : activeSlotPractice.baseKorean}
+                          <div className="text-sm text-slate-500 font-medium mt-1">
+                            {translateTextbookExpression(fallbackHeroSentence) ||
+                              gl.grammarKo}
                           </div>
                         </div>
-
                         <button
                           type="button"
                           onClick={() =>
-                            speak(slotSpokenSentence, `slot-${p.id}`)
+                            speak(fallbackHeroSentence, `gslot-${lessonKey}`)
                           }
-                          className={`modu-tactile-btn h-12 px-5 rounded-2xl flex items-center justify-center gap-2 text-sm sm:text-base font-bold shrink-0 cursor-pointer transition-all ${
-                            isSlotSpeaking
-                              ? "bg-blue-600 text-white ring-4 ring-blue-200 scale-105"
-                              : "bg-blue-500 hover:bg-blue-600 text-white shadow-sm"
-                          }`}
-                          title="완성된 문장 듣기"
+                          className="modu-tactile-btn h-10 px-4 rounded-2xl bg-blue-500 hover:bg-blue-600 text-white text-sm font-bold inline-flex items-center gap-2 shrink-0 cursor-pointer"
                         >
-                          <Volume2
-                            size={20}
-                            className={isSlotSpeaking ? "animate-bounce" : ""}
-                          />
-                          <span>
-                            {tGrade(
-                              grade,
-                              "문장 듣기",
-                              "Listen · 듣기",
-                              "Listen"
-                            )}
-                          </span>
+                          <Volume2 size={17} />
+                          <span>문장 듣기</span>
                         </button>
                       </div>
+                    )}
 
-                      {/* Clickable Swap-In Word Chips */}
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                        {activeSlotPractice.options.map((opt) => {
-                          const isSelected = activeOptionId === opt.id;
-                          return (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              onClick={() =>
-                                handleSelectSlot(p, activeSlotPractice, opt)
-                              }
-                              className={`modu-tactile-btn p-3 sm:p-3.5 rounded-2xl border-2 text-left transition-all flex flex-col gap-1 cursor-pointer ${
-                                isSelected ? theme.chipActive : theme.chipHover
-                              }`}
-                            >
-                              <div className="flex items-center gap-2">
-                                <span className="text-xl sm:text-2xl leading-none">
-                                  {opt.emoji}
-                                </span>
-                                <span
-                                  className={`text-sm sm:text-base font-bold leading-tight font-english ${
-                                    isSelected ? "text-white" : "text-slate-900"
-                                  }`}
-                                  style={{
-                                    fontFamily: "'Fredoka', sans-serif",
-                                  }}
-                                >
-                                  {opt.english}
-                                </span>
-                              </div>
-                              <span
-                                className={`text-xs sm:text-sm font-bold pl-0.5 font-korean ${
-                                  isSelected
-                                    ? "text-white/90"
-                                    : "text-slate-600"
-                                }`}
-                                style={{
-                                  fontFamily: "'Poor Story', sans-serif",
-                                }}
-                              >
-                                {opt.korean}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      {/* Low-Anxiety Listen & Repeat Self-Study Prompt */}
-                      <div
-                        className={`rounded-2xl border px-4 py-2.5 text-xs sm:text-sm flex items-center justify-between gap-2 flex-wrap ${theme.repeatPromptBg}`}
-                      >
-                        <span>
-                          {tGrade(
-                            grade,
-                            "🗣️ 단어를 눌러 소리를 듣고, 부담 없이 입으로 한 번 따라 말해 보세요!",
-                            "🗣️ Listen & Repeat softly at your own pace! 소리를 듣고 편하게 따라 말해 보세요!",
-                            "🗣️ Listen & Repeat out loud at your own pace — try all 4 word swaps!"
-                          )}
-                        </span>
-                        <span className="opacity-75 whitespace-nowrap">
-                          {activeOption
-                            ? tGrade(
-                                grade,
-                                "✅ 문장 완성!",
-                                "✅ Ready · 문장 완성!",
-                                "✅ Ready to Repeat"
-                              )
-                            : tGrade(
-                                grade,
-                                "👆 위 단어 칩을 눌러보세요",
-                                "👆 Tap a chip · 단어를 눌러보세요",
-                                "👆 Pick a word chip above"
-                              )}
-                        </span>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Supporting Textbook Example Sentences */}
-                  <div className="space-y-2.5">
-                    <div className="text-xs sm:text-sm font-bold text-slate-500 px-1">
-                      {tGrade(
-                        grade,
-                        "📖 함께 익히는 대표 예문",
-                        "📖 Sample Examples · 대표 예문",
-                        "📖 Sample Sentences"
-                      )}
-                      {activeLesson && activeMatch && activePub && (
-                        <span className="ml-1.5 text-slate-600">
-                          · {activePub.shortKo} {activeMatch.lesson} 「{activeLesson.title}」 교과서 표현
-                        </span>
-                      )}
-                    </div>
-                    {exampleItems.map((ex, i) => (
-                      <div
-                        key={i}
-                        className="flex items-center justify-between gap-4 bg-white p-4 sm:p-5 rounded-2xl border border-slate-200/80 shadow-2xs hover:border-slate-300 transition-all"
-                      >
-                        <div className="flex items-center gap-4">
-                          <span className="text-3xl sm:text-4xl">
-                            {ex.emoji}
+                    {/* Shared Once-Per-Lesson Reference Card: Grammar Note + 교과서 표현 + Key Words */}
+                    <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3">
+                      <div className="border-l-4 border-indigo-400 pl-3.5 py-0.5 space-y-1 text-xs sm:text-sm">
+                        <div className="text-indigo-950 leading-relaxed">
+                          <span className="font-bold text-indigo-700 mr-1.5">
+                            📐 문법 포인트:
                           </span>
-                          <div>
-                            <div
-                              className="font-bold text-slate-900 text-lg sm:text-2xl leading-snug font-english"
-                              style={{ fontFamily: "'Fredoka', sans-serif" }}
-                            >
-                              {ex.english}
-                            </div>
-                            <div
-                              className="text-slate-600 text-base sm:text-xl font-bold mt-0.5 font-korean"
-                              style={{ fontFamily: "'Poor Story', sans-serif" }}
-                            >
-                              {ex.korean}
-                            </div>
+                          <span
+                            className="font-semibold font-english"
+                            style={{ fontFamily: "'Fredoka', sans-serif" }}
+                          >
+                            {gl.grammar}
+                          </span>
+                        </div>
+                        <div className="text-slate-600 leading-relaxed">
+                          <span className="font-bold text-slate-700 mr-1.5">
+                            핵심 설명:
+                          </span>
+                          <span>{gl.grammarKo}</span>
+                        </div>
+                      </div>
+
+                      {sentences.length > 0 && (
+                        <div className="pt-2.5 border-t border-slate-100 space-y-1">
+                          <div className="text-xs font-bold text-slate-400">
+                            교과서 표현
+                          </div>
+                          <div className="divide-y divide-slate-100">
+                            {sentences.map((s, si) => {
+                              const sid = `g4g-${lessonKey}-${si}`;
+                              const isPlay = activeSpeech === sid;
+                              const koText = translateTextbookExpression(s);
+                              return (
+                                <div
+                                  key={s}
+                                  className="py-1.5 flex items-center justify-between gap-3"
+                                >
+                                  <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
+                                    <span
+                                      className="text-sm sm:text-base font-bold text-slate-800 font-english"
+                                      style={{
+                                        fontFamily: "'Fredoka', sans-serif",
+                                      }}
+                                    >
+                                      {s}
+                                    </span>
+                                    {koText && (
+                                      <span className="text-xs sm:text-sm text-slate-500">
+                                        {koText}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => speak(s, sid)}
+                                    title="예문 듣기"
+                                    className={`w-7 h-7 rounded-lg inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                                      isPlay
+                                        ? "bg-blue-600 text-white"
+                                        : "text-blue-500 hover:bg-blue-50"
+                                    }`}
+                                  >
+                                    <Play
+                                      size={12}
+                                      className={
+                                        isPlay
+                                          ? "fill-white text-white"
+                                          : "fill-blue-500 text-blue-500"
+                                      }
+                                    />
+                                  </button>
+                                </div>
+                              );
+                            })}
                           </div>
                         </div>
+                      )}
 
-                        <button
-                          type="button"
-                          onClick={() => speak(ex.english, `ex-${p.id}-${i}`)}
-                          className={`w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0 transition-all cursor-pointer ${
-                            activeSpeech === `ex-${p.id}-${i}`
-                              ? "bg-blue-600 text-white ring-2 ring-blue-300"
-                              : "bg-blue-50 text-blue-600 hover:bg-blue-500 hover:text-white border border-blue-100"
-                          }`}
-                          title="예문 발음 듣기"
-                        >
-                          <Volume2
-                            size={20}
-                            className={
-                              activeSpeech === `ex-${p.id}-${i}`
-                                ? "animate-bounce"
-                                : ""
-                            }
-                          />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* Active Textbook Lesson Key Words */}
-                  {activeLesson && activeMatch && activePub && (
-                    <div className="rounded-2xl border border-slate-200/90 bg-white p-4 space-y-2.5">
-                      <div className="text-xs sm:text-sm font-bold text-slate-600 flex items-center gap-2 flex-wrap">
-                        <span
-                          className={`px-2 py-0.5 rounded-md border text-[11px] ${activePub.activeClass}`}
-                        >
-                          {activePub.shortKo} {activeMatch.lesson}
+                      <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-bold text-slate-400 mr-1">
+                          Key Words:
                         </span>
-                        <span>
-                          핵심 단어 (Key Words) · {activeLesson.keyWords.length}개
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {activeLesson.keyWords.map((w) => {
-                          const kwId = `kw-${p.id}-${w}`;
+                        {gl.keyWords.map((w) => {
+                          const kwId = `g4gkw-${lessonKey}-${w}`;
                           return (
                             <button
                               key={w}
                               type="button"
                               onClick={() => speakWord(w, kwId)}
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-sm font-semibold cursor-pointer transition-all font-english ${
+                              className={`px-2 py-0.5 rounded-md border text-xs font-semibold cursor-pointer font-english transition-colors ${
                                 activeSpeech === kwId
-                                  ? "bg-blue-600 text-white border-blue-700"
-                                  : "bg-slate-50 text-slate-800 border-slate-200 hover:bg-blue-50 hover:border-blue-300"
+                                  ? "bg-indigo-600 text-white border-indigo-700"
+                                  : "bg-slate-50 text-slate-600 border-slate-200/80 hover:bg-indigo-50"
                               }`}
                               style={{ fontFamily: "'Fredoka', sans-serif" }}
                             >
-                              <Volume2 size={12} className="text-blue-500" />
-                              <span>{w}</span>
+                              {w}
                             </button>
                           );
                         })}
                       </div>
                     </div>
-                  )}
+                  </div>
+                )}
+              </section>
+            );
+          })}
+        </div>
+      )}
 
-                  {/* Compact Collapsible Textbook-Specific Phrasing Variants */}
-                  {variantGroups.length > 0 && (
-                    <div className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setOpenVariants((prev) => ({
-                            ...prev,
-                            [p.id]: !isVariantsOpen,
-                          }))
-                        }
-                        className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left bg-slate-50/75 hover:bg-slate-100/80 transition-colors cursor-pointer"
+      {/* ── 3B-1. Publisher Selected: Global Per-Lesson Grouped View (G3 & G4, all 8 publishers) ── */}
+      {(grade !== 4 || sectionMode === "patterns") &&
+        selectedPublisher !== "all" &&
+        hasTextbookMapping && (
+          <div className="space-y-5">
+            {lessonGroups.map(({ groupKey, pattern: p, match }) => {
+              const pub = GRADE3_PUBLISHER_MAP[match.publisherId];
+              const subPatterns = getSubPatternsForCard(p, match, VOCAB_LOOKUP);
+              const activeLessonG4: Grade4TextbookLesson | null =
+                p.grade === 4
+                  ? findGrade4Lesson(match.publisherId, match.lessonOrder)
+                  : null;
+              const activeLessonG3: TextbookLesson | null =
+                p.grade !== 4
+                  ? findTextbookLesson(match.publisherId, match.lessonOrder)
+                  : null;
+              const activeLesson = activeLessonG4 ?? activeLessonG3;
+              const sentences = activeLessonG4
+                ? getGrade4LessonSentences(activeLessonG4)
+                : activeLessonG3
+                ? getLessonSentences(activeLessonG3)
+                : [];
+              const exampleItems = sentences.map((s) => ({
+                english: s,
+                korean: translateTextbookExpression(s),
+              }));
+              const activeGrammar =
+                p.grade === 4
+                  ? match.grammarFocus ?? p.grammarFocus
+                  : undefined;
+              const activeGrammarKo =
+                p.grade === 4
+                  ? match.grammarFocusKo ?? p.grammarFocusKo
+                  : undefined;
+              const activePhonics =
+                p.grade === 4
+                  ? match.phonicsFocus ?? activeLessonG4?.phonics
+                  : undefined;
+              const isGrammarNoteOpen = openGrammarNotes[groupKey] ?? false;
+              const tipLines = formatTeacherTipLines(p.teacherTip);
+              const isCollapsed = Boolean(collapsedLessons[groupKey]);
+
+              return (
+                <section
+                  key={groupKey}
+                  className="rounded-3xl border border-slate-200/80 bg-slate-50/55 p-3.5 sm:p-4 space-y-3"
+                >
+                  {/* Lesson Header Bar */}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() =>
+                      setCollapsedLessons((prev) => ({
+                        ...prev,
+                        [groupKey]: !isCollapsed,
+                      }))
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setCollapsedLessons((prev) => ({
+                          ...prev,
+                          [groupKey]: !isCollapsed,
+                        }));
+                      }
+                    }}
+                    className="flex flex-wrap items-center justify-between gap-2 px-1 cursor-pointer select-none"
+                  >
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <span
+                        className={`px-2.5 py-0.5 rounded-lg border text-xs font-bold ${pub.activeClass}`}
                       >
-                        <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-slate-700">
-                          <BookOpen size={15} className="text-slate-500" />
-                          <span>
-                            {isVariantsOpen
-                              ? "교과서별 표현 변형 접기"
-                              : `교과서별 표현 변형 보기 (${variantGroups.length}개)`}
-                          </span>
-                        </div>
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500">
-                          {isVariantsOpen ? (
-                            <ChevronUp size={16} />
-                          ) : (
-                            <ChevronDown size={16} />
-                          )}
-                        </span>
-                      </button>
+                        {pub.shortKo} {match.lesson}
+                      </span>
+                      <span
+                        className="font-bold text-slate-900 text-sm sm:text-base font-english"
+                        style={{ fontFamily: "'Fredoka', sans-serif" }}
+                      >
+                        {match.title}
+                      </span>
+                      <span className="text-xs text-slate-500">
+                        · {p.curriculumCategory}
+                      </span>
+                    </div>
 
-                      {isVariantsOpen && (
-                        <div className="divide-y divide-slate-100 border-t border-slate-100">
-                          {variantGroups.map((group) => {
-                            const isVariantSpeaking =
-                              activeSpeech === `var-${p.id}-${group.key}`;
-                            return (
-                              <div
-                                key={group.key}
-                                className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/50 transition-colors"
-                              >
-                                <div className="space-y-1 min-w-0">
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    {group.matches.map((m, mIdx) => {
-                                      const pub =
-                                        GRADE3_PUBLISHER_MAP[m.publisherId];
-                                      return (
-                                        <span
-                                          key={`${m.publisherId}-${m.lesson}-${mIdx}`}
-                                          className={`px-2 py-0.5 rounded-md border text-[11px] font-bold ${
-                                            selectedPublisher === m.publisherId
-                                              ? pub.activeClass
-                                              : pub.badgeClass
-                                          }`}
-                                        >
-                                          {pub.shortKo} {m.lesson}
-                                        </span>
-                                      );
-                                    })}
-                                    {group.hasExplicitVariant && (
-                                      <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">
-                                        추가 변형
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div
-                                    className="font-bold text-slate-900 text-base sm:text-lg font-english"
-                                    style={{
-                                      fontFamily: "'Fredoka', sans-serif",
-                                    }}
-                                  >
-                                    {group.spokenSentence}
-                                  </div>
-                                  <div className="text-xs sm:text-sm text-slate-600">
-                                    {group.korean}
-                                  </div>
-                                </div>
+                    <div className="flex items-center gap-2 shrink-0 ml-auto">
+                      <span className="text-[11px] font-bold text-slate-400">
+                        문장 {subPatterns.length}개
+                      </span>
+                      <span className="w-7 h-7 rounded-lg bg-white border border-slate-200/80 flex items-center justify-center text-slate-400">
+                        {isCollapsed ? (
+                          <ChevronDown size={15} />
+                        ) : (
+                          <ChevronUp size={15} />
+                        )}
+                      </span>
+                    </div>
+                  </div>
 
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    speak(
-                                      group.spokenSentence,
-                                      `var-${p.id}-${group.key}`
-                                    )
-                                  }
-                                  className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-all cursor-pointer ${
-                                    isVariantSpeaking
-                                      ? "bg-blue-600 text-white ring-2 ring-blue-300"
-                                      : "bg-blue-50 text-blue-600 hover:bg-blue-500 hover:text-white border border-blue-100"
-                                  }`}
-                                  title="교과서 표현 듣기"
-                                >
-                                  <Volume2
-                                    size={18}
-                                    className={
-                                      isVariantSpeaking ? "animate-bounce" : ""
-                                    }
-                                  />
-                                </button>
+                  {!isCollapsed && (
+                    <div className="space-y-3">
+                      {/* Every distinct sentence type rendered as its own separate card */}
+                      <div className="space-y-2.5">
+                        {subPatterns.map((sub, si) =>
+                          renderSentenceTypeCard({
+                            cardId: `${groupKey}::${sub.id}`,
+                            sub,
+                            defaultMatch: si === 0 ? match : null,
+                            slotMap: selectedSlots,
+                            setSlotMap: setSelectedSlots,
+                            speechPrefix: "slot",
+                          })
+                        )}
+                      </div>
+
+                      {/* Shared Once-Per-Lesson Reference Card */}
+                      <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3">
+                        {/* Grade 4 collapsible grammar note */}
+                        {grade === 4 && (activeGrammar || activePhonics) && (
+                          <div className="space-y-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOpenGrammarNotes((prev) => ({
+                                  ...prev,
+                                  [groupKey]: !isGrammarNoteOpen,
+                                }))
+                              }
+                              className="text-xs font-bold text-indigo-700 hover:text-indigo-900 inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <GraduationCap size={14} />
+                              <span>
+                                {isGrammarNoteOpen
+                                  ? "문법 포인트 접기 ▴"
+                                  : "문법 포인트 보기 ▾"}
+                              </span>
+                            </button>
+
+                            {isGrammarNoteOpen && (
+                              <div className="border-l-4 border-indigo-400 pl-3.5 py-0.5 space-y-1 text-xs sm:text-sm">
+                                {activeGrammar && (
+                                  <div className="text-indigo-950 leading-relaxed">
+                                    <span className="font-bold text-indigo-700 mr-1.5">
+                                      📐 문법 포인트:
+                                    </span>
+                                    <span
+                                      className="font-semibold font-english"
+                                      style={{
+                                        fontFamily: "'Fredoka', sans-serif",
+                                      }}
+                                    >
+                                      {activeGrammar}
+                                    </span>
+                                  </div>
+                                )}
+                                {activeGrammarKo && (
+                                  <div className="text-slate-600 leading-relaxed">
+                                    <span className="font-bold text-slate-700 mr-1.5">
+                                      핵심 설명:
+                                    </span>
+                                    <span>{activeGrammarKo}</span>
+                                  </div>
+                                )}
+                                {activePhonics && (
+                                  <div className="text-xs text-amber-800 font-semibold pt-0.5">
+                                    <span className="font-bold mr-1">
+                                      🔤 파닉스:
+                                    </span>
+                                    <span>{activePhonics}</span>
+                                  </div>
+                                )}
                               </div>
-                            );
-                          })}
+                            )}
+                          </div>
+                        )}
+
+                        {/* Textbook Expressions (once per lesson, paired English + Korean) */}
+                        {exampleItems.length > 0 && (
+                          <div className="space-y-1">
+                            <div className="text-xs font-bold text-slate-400">
+                              교과서 표현
+                            </div>
+                            <div className="divide-y divide-slate-100">
+                              {exampleItems.map((ex, i) => {
+                                const exId = `ex-${groupKey}-${i}`;
+                                const isExPlay = activeSpeech === exId;
+                                return (
+                                  <div
+                                    key={i}
+                                    className="py-1.5 flex items-center justify-between gap-3"
+                                  >
+                                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
+                                      <span
+                                        className="text-sm sm:text-base font-bold text-slate-800 font-english"
+                                        style={{
+                                          fontFamily: "'Fredoka', sans-serif",
+                                        }}
+                                      >
+                                        {ex.english}
+                                      </span>
+                                      {ex.korean && (
+                                        <span className="text-xs sm:text-sm text-slate-500">
+                                          {ex.korean}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => speak(ex.english, exId)}
+                                      title="예문 듣기"
+                                      className={`w-7 h-7 rounded-lg inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                                        isExPlay
+                                          ? "bg-blue-600 text-white"
+                                          : "text-blue-500 hover:bg-blue-50"
+                                      }`}
+                                    >
+                                      <Play
+                                        size={12}
+                                        className={
+                                          isExPlay
+                                            ? "fill-white text-white"
+                                            : "fill-blue-500 text-blue-500"
+                                        }
+                                      />
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Key Words (once per lesson) */}
+                        {activeLesson && (
+                          <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs font-bold text-slate-400 mr-1">
+                              Key Words:
+                            </span>
+                            {activeLesson.keyWords.map((w) => {
+                              const kwId = `kw-${groupKey}-${w}`;
+                              return (
+                                <button
+                                  key={w}
+                                  type="button"
+                                  onClick={() => speakWord(w, kwId)}
+                                  className={`px-2 py-0.5 rounded-md border text-xs font-semibold cursor-pointer font-english transition-colors ${
+                                    activeSpeech === kwId
+                                      ? "bg-blue-600 text-white border-blue-700"
+                                      : "bg-slate-50 text-slate-700 border-slate-200/80 hover:bg-blue-50"
+                                  }`}
+                                  style={{
+                                    fontFamily: "'Fredoka', sans-serif",
+                                  }}
+                                >
+                                  {w}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {/* Scannable Teacher Tip */}
+                        <div className="pt-2 border-t border-slate-100 text-xs text-slate-600 flex items-start gap-2 leading-relaxed">
+                          <span className="font-bold text-amber-700 shrink-0">
+                            💡 학습 팁:
+                          </span>
+                          <div className="space-y-0.5">
+                            {tipLines.map((line, ti) => (
+                              <p key={ti}>{line}</p>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              );
+            })}
+          </div>
+        )}
+
+      {/* ── 3B-2. All Publishers Selected (or Grades 5–6): Topic-Grouped View ── */}
+      {(grade !== 4 || sectionMode === "patterns") &&
+        (selectedPublisher === "all" || !hasTextbookMapping) && (
+          <div className="space-y-3.5">
+            {gradePatterns.map((p, idx) => {
+              const isExpanded = expanded === p.id;
+              const activeLessonIdx = selectedLessonByPattern[p.id] ?? null;
+              const activeMatch =
+                activeLessonIdx !== null
+                  ? p.textbookMatches?.[activeLessonIdx] ?? null
+                  : null;
+              const activePub = activeMatch
+                ? GRADE3_PUBLISHER_MAP[activeMatch.publisherId]
+                : null;
+              const subPatterns = getSubPatternsForCard(
+                p,
+                activeMatch,
+                VOCAB_LOOKUP
+              );
+              const activeLessonG4: Grade4TextbookLesson | null =
+                activeMatch && p.grade === 4
+                  ? findGrade4Lesson(
+                      activeMatch.publisherId,
+                      activeMatch.lessonOrder
+                    )
+                  : null;
+              const activeLessonG3: TextbookLesson | null =
+                activeMatch && p.grade !== 4
+                  ? findTextbookLesson(
+                      activeMatch.publisherId,
+                      activeMatch.lessonOrder
+                    )
+                  : null;
+              const activeLesson = activeLessonG4 ?? activeLessonG3;
+
+              const exampleItems = (() => {
+                if (!activeLesson) return p.examples;
+                const koreanBySentence = new Map<string, string>();
+                const emojiBySentence = new Map<string, string>();
+                for (const ex of p.examples) {
+                  koreanBySentence.set(ex.english.toLowerCase(), ex.korean);
+                  emojiBySentence.set(ex.english.toLowerCase(), ex.emoji);
+                }
+                for (const tm of p.textbookMatches ?? []) {
+                  koreanBySentence.set(
+                    tm.spokenSentence.toLowerCase(),
+                    tm.korean
+                  );
+                }
+                const sentences = activeLessonG4
+                  ? getGrade4LessonSentences(activeLessonG4)
+                  : getLessonSentences(activeLessonG3!);
+                return sentences.map((s) => ({
+                  english: s,
+                  korean:
+                    koreanBySentence.get(s.toLowerCase()) ||
+                    translateTextbookExpression(s),
+                  emoji: emojiBySentence.get(s.toLowerCase()) ?? "💬",
+                }));
+              })();
+
+              const activeGrammar =
+                p.grade === 4
+                  ? activeMatch?.grammarFocus ?? p.grammarFocus
+                  : undefined;
+              const activeGrammarKo =
+                p.grade === 4
+                  ? activeMatch?.grammarFocusKo ?? p.grammarFocusKo
+                  : undefined;
+              const activePhonics =
+                p.grade === 4
+                  ? activeMatch?.phonicsFocus ?? activeLessonG4?.phonics
+                  : undefined;
+              const isGrammarNoteOpen =
+                openGrammarNotes[p.id] ?? Boolean(activeMatch && p.grade === 4);
+
+              const displayPattern = activeMatch?.patternFrame ?? p.pattern;
+              const displayKorean = activeMatch ? activeMatch.korean : p.korean;
+
+              const variantGroups = groupTextbookVariants(p.textbookMatches);
+              const isVariantsOpen = openVariants[p.id] ?? false;
+              const topicNumber = String(idx + 1).padStart(2, "0");
+              const tipLines = formatTeacherTipLines(p.teacherTip);
+              const cardScopeKey = activeMatch
+                ? `${p.id}::${activeMatch.publisherId}-${activeMatch.lessonOrder}`
+                : `${p.id}::base`;
+
+              return (
+                <div
+                  key={p.id}
+                  className={`rounded-3xl border-2 transition-all overflow-hidden ${
+                    isExpanded
+                      ? `${theme.cardActive} bg-slate-50/55`
+                      : `${theme.cardHover} bg-white`
+                  }`}
+                >
+                  {/* Topic / Lesson Header Row */}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setExpanded(isExpanded ? null : p.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setExpanded(isExpanded ? null : p.id);
+                      }
+                    }}
+                    className="flex items-start justify-between gap-3 px-5 sm:px-6 py-4 cursor-pointer hover:bg-white/60 transition-colors"
+                  >
+                    <div className="space-y-1.5 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-extrabold text-slate-400 tabular-nums">
+                          {topicNumber}
+                        </span>
+
+                        {(p.textbookMatches ?? []).map((match, mIdx) => {
+                          const pub = GRADE3_PUBLISHER_MAP[match.publisherId];
+                          const isActiveLesson = activeLessonIdx === mIdx;
+                          return (
+                            <button
+                              key={`${match.publisherId}-${match.lesson}-${mIdx}`}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleToggleCardLesson(p, mIdx);
+                              }}
+                              title={`${pub.nameKo} ${match.lesson}: "${match.title}"`}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[11px] font-bold transition-all cursor-pointer ${
+                                isActiveLesson
+                                  ? pub.activeClass
+                                  : "bg-white text-slate-600 border-slate-200 hover:bg-slate-100"
+                              }`}
+                            >
+                              <span>
+                                {pub.shortKo} {match.lesson}
+                              </span>
+                              {match.isExplicitVariant && (
+                                <span
+                                  className={`text-[10px] px-1 rounded ${
+                                    isActiveLesson
+                                      ? "bg-white/25 text-white"
+                                      : "bg-rose-50 text-rose-700"
+                                  }`}
+                                >
+                                  변형
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+
+                        {!activeMatch && (
+                          <span className="text-xs text-slate-400">
+                            {p.curriculumCategory}
+                          </span>
+                        )}
+                        {activeMatch && activePub && (
+                          <span className="text-xs font-bold text-slate-700">
+                            · {activePub.shortKo} {activeMatch.lesson}{" "}
+                            {activeMatch.title}
+                          </span>
+                        )}
+                      </div>
+
+                      {!isExpanded && (
+                        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                          <span
+                            className="text-lg sm:text-xl font-bold text-slate-900 font-english"
+                            style={{ fontFamily: "'Fredoka', sans-serif" }}
+                          >
+                            {formatPatternFrame(displayPattern)}
+                          </span>
+                          <span className="text-xs sm:text-sm text-slate-500">
+                            {cleanKoreanDisplay(displayKorean)}
+                          </span>
                         </div>
                       )}
                     </div>
-                  )}
 
-                  {/* Teacher's Tip Box */}
-                  <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-sm sm:text-base text-amber-900 flex items-center gap-2.5">
-                    <span className="text-lg">💡</span>
-                    <span>{p.teacherTip}</span>
+                    <span className="w-8 h-8 rounded-xl bg-white border border-slate-200/80 flex items-center justify-center text-slate-400 shrink-0 mt-0.5">
+                      {isExpanded ? (
+                        <ChevronUp size={18} />
+                      ) : (
+                        <ChevronDown size={18} />
+                      )}
+                    </span>
                   </div>
+
+                  {/* Expanded Topic: Separate Cards for Every Distinct Sentence Type + Single Shared Reference */}
+                  {isExpanded && (
+                    <div className="px-4 sm:px-5 pb-5 pt-2 space-y-3 border-t border-slate-200/70">
+                      {activeMatch && (
+                        <div className="flex items-center justify-end">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedLessonByPattern((prev) => ({
+                                ...prev,
+                                [p.id]: null,
+                              }))
+                            }
+                            className="text-xs text-slate-500 hover:text-slate-800 px-2.5 py-1 rounded-lg bg-white border border-slate-200 cursor-pointer"
+                          >
+                            기본 패턴으로 돌아가기
+                          </button>
+                        </div>
+                      )}
+
+                      {subPatterns.length > 0 ? (
+                        <div className="space-y-2.5">
+                          {subPatterns.map((sub, si) =>
+                            renderSentenceTypeCard({
+                              cardId: `${cardScopeKey}::${sub.id}`,
+                              sub,
+                              defaultMatch: si === 0 ? activeMatch : null,
+                              slotMap: selectedSlots,
+                              setSlotMap: setSelectedSlots,
+                              speechPrefix: "slot",
+                            })
+                          )}
+                        </div>
+                      ) : (
+                        <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div>
+                            <div
+                              className="text-2xl sm:text-3xl font-bold text-slate-900 font-english"
+                              style={{ fontFamily: "'Fredoka', sans-serif" }}
+                            >
+                              {formatPatternFrame(displayPattern)}
+                            </div>
+                            <div className="text-sm text-slate-500 font-medium mt-1">
+                              {cleanKoreanDisplay(displayKorean)}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              speak(
+                                p.canonicalSentences?.[0] ??
+                                  p.pattern.replace(/___/g, ""),
+                                `slot-${p.id}`
+                              )
+                            }
+                            className="modu-tactile-btn h-11 px-4 rounded-2xl bg-blue-500 hover:bg-blue-600 text-white text-sm font-bold inline-flex items-center gap-2 shrink-0 cursor-pointer"
+                          >
+                            <Volume2 size={18} />
+                            <span>
+                              {tGrade(
+                                grade,
+                                "문장 듣기",
+                                "문장 듣기",
+                                "Listen"
+                              )}
+                            </span>
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Shared Once-Per-Lesson/Topic Reference Card */}
+                      <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3">
+                        {grade === 4 && (activeGrammar || activePhonics) && (
+                          <div className="space-y-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOpenGrammarNotes((prev) => ({
+                                  ...prev,
+                                  [p.id]: !isGrammarNoteOpen,
+                                }))
+                              }
+                              className="text-xs font-bold text-indigo-700 hover:text-indigo-900 inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <GraduationCap size={14} />
+                              <span>
+                                {isGrammarNoteOpen
+                                  ? "문법 포인트 접기 ▴"
+                                  : "문법 포인트 보기 ▾"}
+                              </span>
+                            </button>
+
+                            {isGrammarNoteOpen && (
+                              <div className="border-l-4 border-indigo-400 pl-3.5 py-0.5 space-y-1 text-xs sm:text-sm">
+                                {activeGrammar && (
+                                  <div className="text-indigo-950 leading-relaxed">
+                                    <span className="font-bold text-indigo-700 mr-1.5">
+                                      📐 문법 포인트:
+                                    </span>
+                                    <span
+                                      className="font-semibold font-english"
+                                      style={{
+                                        fontFamily: "'Fredoka', sans-serif",
+                                      }}
+                                    >
+                                      {activeGrammar}
+                                    </span>
+                                  </div>
+                                )}
+                                {activeGrammarKo && (
+                                  <div className="text-slate-600 leading-relaxed">
+                                    <span className="font-bold text-slate-700 mr-1.5">
+                                      핵심 설명:
+                                    </span>
+                                    <span>{activeGrammarKo}</span>
+                                  </div>
+                                )}
+                                {activePhonics && (
+                                  <div className="text-xs text-amber-800 font-semibold pt-0.5">
+                                    <span className="font-bold mr-1">
+                                      🔤 파닉스:
+                                    </span>
+                                    <span>{activePhonics}</span>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {exampleItems.length > 0 && (
+                          <div className="space-y-1.5">
+                            <div className="text-xs font-bold text-slate-400">
+                              {activeLesson && activeMatch && activePub
+                                ? `${activePub.shortKo} ${activeMatch.lesson} 「${activeLesson.title}」 교과서 표현`
+                                : tGrade(
+                                    grade,
+                                    "대표 예문",
+                                    "대표 예문 · Sample Examples",
+                                    "Sample Sentences"
+                                  )}
+                            </div>
+                            <div className="divide-y divide-slate-100">
+                              {exampleItems.map((ex, i) => {
+                                const exId = `ex-${p.id}-${i}`;
+                                const isExPlay = activeSpeech === exId;
+                                return (
+                                  <div
+                                    key={i}
+                                    className="py-1.5 flex items-center justify-between gap-3"
+                                  >
+                                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
+                                      <span
+                                        className="text-sm sm:text-base font-bold text-slate-800 font-english"
+                                        style={{
+                                          fontFamily: "'Fredoka', sans-serif",
+                                        }}
+                                      >
+                                        {ex.english}
+                                      </span>
+                                      {ex.korean && (
+                                        <span className="text-xs sm:text-sm text-slate-500">
+                                          {ex.korean}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => speak(ex.english, exId)}
+                                      title="예문 듣기"
+                                      className={`w-7 h-7 rounded-lg inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                                        isExPlay
+                                          ? "bg-blue-600 text-white"
+                                          : "text-blue-500 hover:bg-blue-50"
+                                      }`}
+                                    >
+                                      <Play
+                                        size={12}
+                                        className={
+                                          isExPlay
+                                            ? "fill-white text-white"
+                                            : "fill-blue-500 text-blue-500"
+                                        }
+                                      />
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {activeLesson && (
+                          <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs font-bold text-slate-400 mr-1">
+                              Key Words:
+                            </span>
+                            {activeLesson.keyWords.map((w) => {
+                              const kwId = `kw-${p.id}-${w}`;
+                              return (
+                                <button
+                                  key={w}
+                                  type="button"
+                                  onClick={() => speakWord(w, kwId)}
+                                  className={`px-2 py-0.5 rounded-md border text-xs font-semibold cursor-pointer font-english transition-colors ${
+                                    activeSpeech === kwId
+                                      ? "bg-blue-600 text-white border-blue-700"
+                                      : "bg-slate-50 text-slate-700 border-slate-200/80 hover:bg-blue-50"
+                                  }`}
+                                  style={{
+                                    fontFamily: "'Fredoka', sans-serif",
+                                  }}
+                                >
+                                  {w}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {variantGroups.length > 0 && (
+                          <div className="pt-2 border-t border-slate-100">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOpenVariants((prev) => ({
+                                  ...prev,
+                                  [p.id]: !isVariantsOpen,
+                                }))
+                              }
+                              className="text-xs font-bold text-slate-500 hover:text-slate-800 inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <span>
+                                {isVariantsOpen
+                                  ? "교과서별 표현 변형 접기 ▴"
+                                  : `교과서별 표현 변형 보기 (${variantGroups.length}) ▾`}
+                              </span>
+                            </button>
+
+                            {isVariantsOpen && (
+                              <div className="mt-2 pl-3 border-l-2 border-slate-200 space-y-2">
+                                {variantGroups.map((group) => {
+                                  const vId = `var-${p.id}-${group.key}`;
+                                  const isVPlay = activeSpeech === vId;
+                                  return (
+                                    <div
+                                      key={group.key}
+                                      className="flex items-center justify-between gap-3"
+                                    >
+                                      <div className="space-y-0.5 min-w-0">
+                                        <div className="flex flex-wrap items-center gap-1">
+                                          {group.matches.map((m, mIdx) => {
+                                            const pub =
+                                              GRADE3_PUBLISHER_MAP[
+                                                m.publisherId
+                                              ];
+                                            return (
+                                              <span
+                                                key={`${m.publisherId}-${m.lesson}-${mIdx}`}
+                                                className="px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 text-[10px] font-bold"
+                                              >
+                                                {pub.shortKo} {m.lesson}
+                                              </span>
+                                            );
+                                          })}
+                                          {group.hasExplicitVariant && (
+                                            <span className="px-1.5 py-0.2 rounded bg-rose-50 text-rose-700 text-[10px] font-bold">
+                                              변형
+                                            </span>
+                                          )}
+                                        </div>
+                                        <div className="flex flex-wrap items-baseline gap-x-2 text-sm">
+                                          <span
+                                            className="font-bold text-slate-800 font-english"
+                                            style={{
+                                              fontFamily:
+                                                "'Fredoka', sans-serif",
+                                            }}
+                                          >
+                                            {group.spokenSentence}
+                                          </span>
+                                          <span className="text-xs text-slate-500">
+                                            {group.korean}
+                                          </span>
+                                        </div>
+                                      </div>
+
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          speak(group.spokenSentence, vId)
+                                        }
+                                        title="교과서 표현 듣기"
+                                        className={`w-7 h-7 rounded-lg inline-flex items-center justify-center shrink-0 cursor-pointer ${
+                                          isVPlay
+                                            ? "bg-blue-600 text-white"
+                                            : "text-blue-500 hover:bg-blue-50"
+                                        }`}
+                                      >
+                                        <Play
+                                          size={12}
+                                          className={
+                                            isVPlay
+                                              ? "fill-white text-white"
+                                              : "fill-blue-500 text-blue-500"
+                                          }
+                                        />
+                                      </button>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="pt-2 border-t border-slate-100 text-xs text-slate-600 flex items-start gap-2 leading-relaxed">
+                          <span className="font-bold text-amber-700 shrink-0">
+                            💡 학습 팁:
+                          </span>
+                          <div className="space-y-0.5">
+                            {tipLines.map((line, ti) => (
+                              <p key={ti}>{line}</p>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
+              );
+            })}
+          </div>
+        )}
     </div>
   );
 }
