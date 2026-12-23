@@ -17,6 +17,19 @@ import {
   type Grade4SlotKind,
   type Grade4TextbookLesson,
 } from "@/data/grade4Textbooks";
+import {
+  findGrade5Lesson,
+  getGrade5LessonSlotWords,
+  type Grade5SlotKind,
+  type Grade5TextbookLesson,
+} from "@/data/grade5Textbooks";
+import {
+  findGrade6Lesson,
+  getGrade6LessonSlotWords,
+  type Grade6SlotKind,
+  type Grade6TextbookLesson,
+} from "@/data/grade6Textbooks";
+import { GRADE6_SUPPORT_WORD_META } from "@/data/grade6Vocab";
 
 export interface SubPatternPractice {
   id: string;
@@ -114,6 +127,41 @@ const SENTENCE_TYPE_BADGE_MAP: Record<string, SentenceTypeBadge> = {
   // Commands & Suggestions
   "cmd-pos": { label: "지시·부탁", badgeClass: BADGE_STYLE.action },
   "lets-play": { label: "제안", badgeClass: BADGE_STYLE.action },
+
+  // Grade 5 Sentence Type Badges
+  "g5-from": { label: "출신", badgeClass: BADGE_STYLE.intro },
+  "g5-from-feeling": { label: "안부·출신", badgeClass: BADGE_STYLE.intro },
+  "g5-can-i": { label: "허락 질문", badgeClass: BADGE_STYLE.question },
+  "g5-may-i": { label: "요청 질문", badgeClass: BADGE_STYLE.question },
+  "g5-whose": { label: "소유 질문", badgeClass: BADGE_STYLE.question },
+  "g5-its-owner": { label: "소유 대답", badgeClass: BADGE_STYLE.answer },
+  "g5-what-are": { label: "복수 질문", badgeClass: BADGE_STYLE.question },
+  "g5-theyre-items": { label: "복수 대답", badgeClass: BADGE_STYLE.answer },
+  "g5-what-time-do": { label: "일과 질문", badgeClass: BADGE_STYLE.question },
+  "g5-routine-at": { label: "일과 대답", badgeClass: BADGE_STYLE.answer },
+  "g5-fav-subject": { label: "과목", badgeClass: BADGE_STYLE.answer },
+  "g5-like-doing": { label: "선호 이유", badgeClass: BADGE_STYLE.warm },
+  "g5-like-season": { label: "계절", badgeClass: BADGE_STYLE.answer },
+  "g5-id-like": { label: "주문", badgeClass: BADGE_STYLE.answer },
+  "g5-offer-some": { label: "권유 질문", badgeClass: BADGE_STYLE.question },
+  "g5-its-taste": { label: "맛 묘사", badgeClass: BADGE_STYLE.warm },
+  "g5-ill-future": { label: "미래 계획", badgeClass: BADGE_STYLE.answer },
+  "g5-i-will-future": { label: "미래 계획", badgeClass: BADGE_STYLE.answer },
+  "g5-past-did": { label: "과거 경험", badgeClass: BADGE_STYLE.answer },
+  "g5-it-was": { label: "소감", badgeClass: BADGE_STYLE.warm },
+  "g5-has-look": { label: "외모 묘사", badgeClass: BADGE_STYLE.intro },
+  "g5-wearing": { label: "옷차림", badgeClass: BADGE_STYLE.warm },
+  "g5-how-much-are": { label: "가격 질문", badgeClass: BADGE_STYLE.question },
+  "g5-theyre-won": { label: "가격 대답", badgeClass: BADGE_STYLE.answer },
+  "g5-there-is": { label: "집 구조", badgeClass: BADGE_STYLE.answer },
+  "g5-whats-in": { label: "위치 질문", badgeClass: BADGE_STYLE.question },
+  "g5-where-is": { label: "길 질문", badgeClass: BADGE_STYLE.question },
+  "g5-next-to": { label: "길 안내", badgeClass: BADGE_STYLE.answer },
+  "g5-want-be": { label: "장래희망", badgeClass: BADGE_STYLE.intro },
+  "g5-want-do": { label: "희망 활동", badgeClass: BADGE_STYLE.answer },
+  "g5-lets-go": { label: "제안", badgeClass: BADGE_STYLE.action },
+  "g5-free-time": { label: "자유시간", badgeClass: BADGE_STYLE.answer },
+  "g5-have-symptom": { label: "건강·증상", badgeClass: BADGE_STYLE.negative },
 };
 
 /** Returns a short semantic Korean badge label and style for a split sentence card. */
@@ -2295,7 +2343,7 @@ function buildGrade4SubPatternsForLesson(
 
 /**
  * Returns split, grammatically pure sub-patterns for Sentence Patterns cards
- * (Grades 3 & 4 use structured sub-patterns; Grades 5–6 convert their single slot cleanly).
+ * (Grades 3, 4 & 5 use structured sub-patterns; Grade 6 converts its single slot cleanly).
  */
 export function getSubPatternsForCard(
   pattern: SentencePattern,
@@ -2310,6 +2358,18 @@ export function getSubPatternsForCard(
       ? findGrade4Lesson(activeMatch.publisherId, activeMatch.lessonOrder)
       : null;
     return buildGrade4SubPatternsForLesson(pattern.id, lesson, activeMatch, vocabLookup);
+  }
+  if (pattern.grade === 5) {
+    const lesson = activeMatch
+      ? findGrade5Lesson(activeMatch.publisherId, activeMatch.lessonOrder)
+      : null;
+    return buildGrade5SubPatternsForLesson(pattern.id, lesson, activeMatch, vocabLookup);
+  }
+  if (pattern.grade === 6) {
+    const lesson = activeMatch
+      ? findGrade6Lesson(activeMatch.publisherId, activeMatch.lessonOrder)
+      : null;
+    return buildGrade6SubPatternsForLesson(pattern.id, lesson, activeMatch, vocabLookup);
   }
   if (!pattern.slotPractice) return [];
   return [
@@ -2346,6 +2406,1332 @@ export function getSubPatternsForGrade4GrammarLesson(
     if (list.length > 0) return list;
   }
   return [];
+}
+
+/**
+ * Returns split, grammatically pure sub-patterns for a Grade 5 Grammar lesson card.
+ */
+export function getSubPatternsForGrade5GrammarLesson(
+  lesson: Grade5TextbookLesson,
+  linkedPatternId: string | undefined,
+  activeMatch: TextbookLessonMatch | undefined,
+  vocabLookup: VocabMetaLookup
+): SubPatternPractice[] {
+  if (linkedPatternId) {
+    const list = buildGrade5SubPatternsForLesson(
+      linkedPatternId,
+      lesson,
+      activeMatch ?? null,
+      vocabLookup
+    );
+    if (list.length > 0) return list;
+  }
+  return [];
+}
+
+/**
+ * Returns split, grammatically pure sub-patterns for a Grade 6 Grammar lesson card.
+ */
+export function getSubPatternsForGrade6GrammarLesson(
+  lesson: Grade6TextbookLesson,
+  linkedPatternId: string | undefined,
+  activeMatch: TextbookLessonMatch | undefined,
+  vocabLookup: VocabMetaLookup
+): SubPatternPractice[] {
+  if (linkedPatternId) {
+    const list = buildGrade6SubPatternsForLesson(
+      linkedPatternId,
+      lesson,
+      activeMatch ?? null,
+      vocabLookup
+    );
+    if (list.length > 0) return list;
+  }
+  return [];
+}
+
+const G6_OPTION_META: Record<string, { korean: string; emoji: string }> = {
+  ...Object.fromEntries(
+    Object.entries(GRADE6_SUPPORT_WORD_META).map(([k, v]) => [k, v])
+  ),
+  "march 14th": { korean: "3월 14일", emoji: "📅" },
+  "april 22nd": { korean: "4월 22일", emoji: "🌍" },
+  "may 7th": { korean: "5월 7일", emoji: "📅" },
+  "may 22nd": { korean: "5월 22일", emoji: "📅" },
+  "october 30th": { korean: "10월 30일", emoji: "🎃" },
+  "november 12th": { korean: "11월 12일", emoji: "📅" },
+  "meet my friends": { korean: "친구들을 만나다", emoji: "🤝" },
+  "once a day": { korean: "하루에 한 번", emoji: "1️⃣" },
+  "twice a week": { korean: "일주일에 두 번", emoji: "2️⃣" },
+  "three times a week": { korean: "일주일에 세 번", emoji: "3️⃣" },
+  "four times a week": { korean: "일주일에 네 번", emoji: "4️⃣" },
+  "i won the game": { korean: "게임에서 이겼다", emoji: "🏆" },
+  "i got a black belt": { korean: "검은 띠를 땄다", emoji: "🥋" },
+  "i can't find my dog": { korean: "강아지를 못 찾았다", emoji: "🐶" },
+  "i won the soccer game": { korean: "축구 경기에서 이겼다", emoji: "⚽" },
+  "save energy": { korean: "에너지를 아끼다", emoji: "⚡" },
+  "save water": { korean: "물을 아끼다", emoji: "💧" },
+  "planting trees": { korean: "나무 심기", emoji: "🌳" },
+  "picking up trash": { korean: "쓰레기 줍기", emoji: "🗑️" },
+  "recycling cans and bottles": { korean: "캔과 병 재활용하기", emoji: "♻️" },
+  "turning off the water": { korean: "물 잠그기", emoji: "🚰" },
+  "using the stairs": { korean: "계단 이용하기", emoji: "🪜" },
+  "van gogh": { korean: "반 고흐", emoji: "🎨" },
+  "yi sunsin": { korean: "이순신 장군", emoji: "🚢" },
+  "sin saimdang": { korean: "신사임당", emoji: "🖌️" },
+  hana: { korean: "하나", emoji: "👧" },
+  tuho: { korean: "투호", emoji: "🏺" },
+  hanok: { korean: "한옥", emoji: "🏯" },
+  yakgwa: { korean: "약과", emoji: "🍪" },
+  songpyeon: { korean: "송편", emoji: "🍡" },
+  "non la": { korean: "논라(베트남 모자)", emoji: "👒" },
+  "the space station": { korean: "우주 정거장", emoji: "🛰️" },
+  jige: { korean: "지게", emoji: "🪵" },
+  "a cold": { korean: "감기", emoji: "🤧" },
+  "a fever": { korean: "열", emoji: "🤒" },
+  "a headache": { korean: "두통", emoji: "🤕" },
+  "a runny nose": { korean: "콧물", emoji: "🤧" },
+  "a stomachache": { korean: "복통", emoji: "🤢" },
+  "a toothache": { korean: "치통", emoji: "😣" },
+  "fruit salad": { korean: "과일 샐러드", emoji: "🥗" },
+  "cheese spaghetti": { korean: "치즈 스파게티", emoji: "🍝" },
+  "potato pizza": { korean: "감자 피자", emoji: "🍕" },
+  "short curly hair": { korean: "짧은 곱슬머리", emoji: "〰️" },
+  "long straight hair": { korean: "긴 생머리", emoji: "💇" },
+  "long curly hair": { korean: "긴 곱슬머리", emoji: "〰️" },
+  "blue eyes": { korean: "파란 눈", emoji: "👀" },
+  "a yellow shirt": { korean: "노란 셔츠", emoji: "👕" },
+  "a blue jacket": { korean: "파란 재킷", emoji: "🧥" },
+  "a blue shirt": { korean: "파란 셔츠", emoji: "👕" },
+  "blue pants": { korean: "파란 바지", emoji: "👖" },
+  "a red dress": { korean: "빨간 드레스", emoji: "👗" },
+};
+
+function makeG6Option(
+  en: string,
+  vocabLookup: VocabMetaLookup,
+  buildFullKo: (ko: string, en: string) => string
+): SentenceSlotOption {
+  const cleanId = en
+    .toLowerCase()
+    .replace(/['’]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+  const key = en.toLowerCase();
+  const meta = G6_OPTION_META[key] ?? vocabLookup.get(key);
+  const korean = meta?.korean ?? en;
+  const emoji = meta?.emoji ?? "💬";
+  return {
+    id: cleanId || key,
+    english: en,
+    korean,
+    emoji,
+    fullKorean: buildFullKo(korean, en),
+  };
+}
+
+function fromG6Kind(
+  lesson: Grade6TextbookLesson | null,
+  kind: Grade6SlotKind,
+  fallback: string[],
+  vocabLookup: VocabMetaLookup,
+  buildFullKo: (ko: string, en: string) => string
+): SentenceSlotOption[] {
+  const list = lesson
+    ? getGrade6LessonSlotWords(kind, lesson, 6).map((o) => o.english)
+    : [];
+  const merged = list.length >= 2 ? list : fallback;
+  return merged.map((en) => makeG6Option(en, vocabLookup, buildFullKo));
+}
+
+function buildGrade6SubPatternsForLesson(
+  patternId: string,
+  lesson: Grade6TextbookLesson | null,
+  _activeMatch: TextbookLessonMatch | null,
+  vocabLookup: VocabMetaLookup
+): SubPatternPractice[] {
+  switch (patternId) {
+    case "g6-p1": {
+      const ordOpts = fromG6Kind(
+        lesson,
+        "ordinal",
+        ["first", "second", "third", "fourth", "fifth", "sixth"],
+        vocabLookup,
+        (ko) => `저는 ${ko} 학년이에요.`
+      );
+      return [
+        {
+          id: "g6-grade",
+          shortLabelEn: "I'm in the ___ grade.",
+          shortLabelKo: "학년 말하기",
+          templateEn: "I'm in the {slot} grade.",
+          emptyKorean: "저는 ___ 학년이에요.",
+          options: ordOpts,
+        },
+        {
+          id: "g6-floor",
+          shortLabelEn: "It's on the ___ floor.",
+          shortLabelKo: "층수 말하기",
+          templateEn: "It's on the {slot} floor.",
+          emptyKorean: "___ 층에 있어요.",
+          options: ordOpts.map((o) => ({
+            ...o,
+            fullKorean: `${o.korean} 층에 있어요.`,
+          })),
+        },
+      ];
+    }
+    case "g6-p2":
+      return [
+        {
+          id: "g6-date-on",
+          shortLabelEn: "It's on ___.",
+          shortLabelKo: "날짜 답하기",
+          templateEn: "It's on {slot}.",
+          emptyKorean: "___이에요.",
+          options: fromG6Kind(
+            lesson,
+            "month-date",
+            ["March 14th", "April 22nd", "May 7th", "May 22nd", "October 30th", "November 12th"],
+            vocabLookup,
+            (ko) => `${ko}이에요.`
+          ),
+        },
+      ];
+    case "g6-p3":
+      return [
+        {
+          id: "g6-comp-which",
+          shortLabelEn: "It's ___ than the ball.",
+          shortLabelKo: "비교급 문장",
+          templateEn: "It's {slot} than the ball.",
+          emptyKorean: "공보다 ___.",
+          options: fromG6Kind(
+            lesson,
+            "comparative",
+            ["bigger", "faster", "heavier", "longer", "stronger", "taller"],
+            vocabLookup,
+            (ko) => `공보다 ${ko}요.`
+          ),
+        },
+      ];
+    case "g6-p4":
+      return [
+        {
+          id: "g6-going-to",
+          shortLabelEn: "I'm going to ___.",
+          shortLabelKo: "미래 계획",
+          templateEn: "I'm going to {slot}.",
+          emptyKorean: "저는 ___ 예정이에요.",
+          options: fromG6Kind(
+            lesson,
+            "future-plan",
+            ["stay home", "bake cookies", "play soccer", "go swimming", "go camping", "meet my friends"],
+            vocabLookup,
+            (ko) => `저는 ${ko} 예정이에요.`
+          ),
+        },
+      ];
+    case "g6-p5":
+      return [
+        {
+          id: "g6-freq",
+          shortLabelEn: "I exercise ___.",
+          shortLabelKo: "빈도 말하기",
+          templateEn: "I exercise {slot}.",
+          emptyKorean: "저는 ___ 운동해요.",
+          options: fromG6Kind(
+            lesson,
+            "frequency",
+            ["once a day", "twice a week", "three times a week", "four times a week"],
+            vocabLookup,
+            (ko) => `저는 ${ko} 운동해요.`
+          ),
+        },
+      ];
+    case "g6-p6":
+      return [
+        {
+          id: "g6-because",
+          shortLabelEn: "Because ___.",
+          shortLabelKo: "이유 답하기",
+          templateEn: "Because {slot}.",
+          emptyKorean: "___ 때문이에요.",
+          options: fromG6Kind(
+            lesson,
+            "reason-clause",
+            ["I won the game", "I got a black belt", "I can't find my dog", "I won the soccer game"],
+            vocabLookup,
+            (ko) => `${ko} 때문이에요.`
+          ),
+        },
+      ];
+    case "g6-p7":
+      return [
+        {
+          id: "g6-season",
+          shortLabelEn: "I like ___.",
+          shortLabelKo: "좋아하는 계절",
+          templateEn: "I like {slot}.",
+          emptyKorean: "저는 ___ 좋아해요.",
+          options: fromG6Kind(
+            lesson,
+            "season",
+            ["spring", "summer", "fall", "winter"],
+            vocabLookup,
+            (ko) => `저는 ${withJosa(ko, "을/를")} 좋아해요.`
+          ),
+        },
+      ];
+    case "g6-p8":
+      return [
+        {
+          id: "g6-should",
+          shortLabelEn: "We should ___.",
+          shortLabelKo: "의무 표현",
+          templateEn: "We should {slot}.",
+          emptyKorean: "우리는 ___ 해야 해요.",
+          options: fromG6Kind(
+            lesson,
+            "eco-action",
+            ["save energy", "save water", "recycle cans and bottles", "use a cup"],
+            vocabLookup,
+            (ko) => `우리는 ${ko} 해야 해요.`
+          ),
+        },
+        {
+          id: "g6-how-about-eco",
+          shortLabelEn: "How about ___?",
+          shortLabelKo: "제안하기 (-ing)",
+          templateEn: "How about {slot}?",
+          emptyKorean: "___ 어때요?",
+          options: fromG6Kind(
+            lesson,
+            "eco-ing",
+            ["planting trees", "picking up trash", "recycling cans and bottles", "using the stairs"],
+            vocabLookup,
+            (ko) => `${ko} 어때요?`
+          ),
+        },
+      ];
+    case "g6-p9":
+      return [
+        {
+          id: "g6-who-did",
+          shortLabelEn: "___ did.",
+          shortLabelKo: "과거 행위자",
+          templateEn: "{slot} did.",
+          emptyKorean: "___가 했어요.",
+          options: fromG6Kind(
+            lesson,
+            "past-who",
+            ["Van Gogh", "Yi Sunsin", "Sin Saimdang", "Hana"],
+            vocabLookup,
+            (ko) => `${withJosa(ko, "이/가")} 했어요.`
+          ),
+        },
+      ];
+    case "g6-p10":
+      return [
+        {
+          id: "g6-get-to",
+          shortLabelEn: "How can I get to the ___?",
+          shortLabelKo: "길 묻기",
+          templateEn: "How can I get to the {slot}?",
+          emptyKorean: "___에 어떻게 가나요?",
+          options: fromG6Kind(
+            lesson,
+            "place",
+            ["library", "bank", "hospital", "museum", "market", "police station"],
+            vocabLookup,
+            (ko) => `${ko}에 어떻게 가나요?`
+          ),
+        },
+        {
+          id: "g6-by-transit",
+          shortLabelEn: "You can get there ___.",
+          shortLabelKo: "교통수단 안내",
+          templateEn: "You can get there {slot}.",
+          emptyKorean: "거기에 ___ 갈 수 있어요.",
+          options: fromG6Kind(
+            lesson,
+            "transit",
+            ["by subway", "by bus", "by taxi", "by train", "on foot"],
+            vocabLookup,
+            (ko) => `거기에 ${ko} 갈 수 있어요.`
+          ),
+        },
+      ];
+    case "g6-p11":
+      return [
+        {
+          id: "g6-know-about",
+          shortLabelEn: "Do you know anything about ___?",
+          shortLabelKo: "지식 묻기",
+          templateEn: "Do you know anything about {slot}?",
+          emptyKorean: "___에 대해 알고 있나요?",
+          options: fromG6Kind(
+            lesson,
+            "culture-item",
+            ["Tuho", "hanok", "yakgwa", "songpyeon", "Jupiter", "jige"],
+            vocabLookup,
+            (ko) => `${ko}에 대해 알고 있나요?`
+          ),
+        },
+      ];
+    case "g6-p12":
+      return [
+        {
+          id: "g6-i-think",
+          shortLabelEn: "I think it's ___.",
+          shortLabelKo: "의견 말하기",
+          templateEn: "I think it's {slot}.",
+          emptyKorean: "___ 것 같아요.",
+          options: fromG6Kind(
+            lesson,
+            "opinion-adj",
+            ["fun", "boring", "easy", "difficult", "cheap", "expensive"],
+            vocabLookup,
+            (ko) => `${ko} 것 같아요.`
+          ),
+        },
+      ];
+    case "g6-p13":
+      return [
+        {
+          id: "g6-want-be",
+          shortLabelEn: "I want to be a ___.",
+          shortLabelKo: "장래희망",
+          templateEn: "I want to be a {slot}.",
+          emptyKorean: "저는 ___이 되고 싶어요.",
+          options: fromG6Kind(
+            lesson,
+            "job",
+            ["cook", "scientist", "designer", "writer", "pilot", "gardener"],
+            vocabLookup,
+            (ko) => `저는 ${withJosa(ko, "이/가")} 되고 싶어요.`
+          ),
+        },
+      ];
+    case "g6-p14":
+      return [
+        {
+          id: "g6-health",
+          shortLabelEn: "I have ___.",
+          shortLabelKo: "건강 증상",
+          templateEn: "I have {slot}.",
+          emptyKorean: "저는 ___ 있어요.",
+          options: fromG6Kind(
+            lesson,
+            "symptom",
+            ["a cold", "a fever", "a headache", "a runny nose", "a stomachache", "a toothache"],
+            vocabLookup,
+            (ko) => `저는 ${withJosa(ko, "이/가")} 있어요.`
+          ),
+        },
+      ];
+    case "g6-p15":
+      return [
+        {
+          id: "g6-id-like",
+          shortLabelEn: "I'd like to have ___.",
+          shortLabelKo: "음식 주문",
+          templateEn: "I'd like to have {slot}.",
+          emptyKorean: "저는 ___을 먹고 싶어요.",
+          options: fromG6Kind(
+            lesson,
+            "food-item",
+            ["fruit salad", "cheese spaghetti", "potato pizza", "spaghetti", "steak"],
+            vocabLookup,
+            (ko) => `저는 ${withJosa(ko, "을/를")} 먹고 싶어요.`
+          ),
+        },
+        {
+          id: "g6-taste",
+          shortLabelEn: "It's ___.",
+          shortLabelKo: "맛 표현하기",
+          templateEn: "It's {slot}.",
+          emptyKorean: "맛이 ___.",
+          options: fromG6Kind(
+            lesson,
+            "taste-adj",
+            ["sweet", "salty", "sour", "spicy", "delicious"],
+            vocabLookup,
+            (ko) => `${ko} 맛이에요.`
+          ),
+        },
+      ];
+    case "g6-p16":
+      return [
+        {
+          id: "g6-look",
+          shortLabelEn: "She has ___.",
+          shortLabelKo: "외모 묘사",
+          templateEn: "She has {slot}.",
+          emptyKorean: "그녀는 ___을 가지고 있어요.",
+          options: fromG6Kind(
+            lesson,
+            "appearance-hair",
+            ["short curly hair", "long straight hair", "long curly hair", "blue eyes"],
+            vocabLookup,
+            (ko) => `그녀는 ${ko}예요.`
+          ),
+        },
+        {
+          id: "g6-wear-g6",
+          shortLabelEn: "He is wearing ___.",
+          shortLabelKo: "옷차림 묘사",
+          templateEn: "He is wearing {slot}.",
+          emptyKorean: "그는 ___을 입고 있어요.",
+          options: fromG6Kind(
+            lesson,
+            "clothing-item",
+            ["a yellow shirt", "a blue jacket", "a blue shirt", "blue pants"],
+            vocabLookup,
+            (ko) => `그는 ${withJosa(ko, "을/를")} 입고 있어요.`
+          ),
+        },
+      ];
+    case "g6-p17":
+      return [
+        {
+          id: "g6-invite",
+          shortLabelEn: "Can you come to my ___?",
+          shortLabelKo: "초대하기",
+          templateEn: "Can you come to my {slot}?",
+          emptyKorean: "내 ___에 올 수 있나요?",
+          options: ["birthday party", "movie festival", "graduation"].map((en) =>
+            makeG6Option(
+              en,
+              vocabLookup,
+              (_ko, raw) =>
+                raw === "birthday party"
+                  ? "내 생일 파티에 올 수 있나요?"
+                  : raw === "movie festival"
+                  ? "내 영화 축제에 올 수 있나요?"
+                  : "내 졸업식에 올 수 있나요?"
+            )
+          ),
+        },
+      ];
+    case "g6-p18":
+      return [
+        {
+          id: "g6-price-plural",
+          shortLabelEn: "How much are these ___?",
+          shortLabelKo: "복수 물건 가격",
+          templateEn: "How much are these {slot}?",
+          emptyKorean: "이 ___은 얼마인가요?",
+          options: fromG6Kind(
+            lesson,
+            "plural-shop-item",
+            ["shoes", "socks", "gloves", "sunglasses"],
+            vocabLookup,
+            (ko) => `이 ${withJosa(ko, "은/는")} 얼마인가요?`
+          ),
+        },
+      ];
+    default:
+      return [];
+  }
+}
+
+// ── Grade 5 Phrase Metadata & Sub-Pattern Builder ───────────────────────────
+const G5_EXTRA_META: Record<string, { korean: string; emoji: string }> = {
+  "spain": { korean: "스페인", emoji: "🇪🇸" },
+  "new zealand": { korean: "뉴질랜드", emoji: "🇳🇿" },
+  "borrow your pen": { korean: "펜을 빌리다", emoji: "✏️" },
+  "bring my bag": { korean: "가방을 가져오다", emoji: "🎒" },
+  "use your camera": { korean: "카메라를 쓰다", emoji: "📷" },
+  "touch this": { korean: "이것을 만지다", emoji: "✋" },
+  "drink some water": { korean: "물을 좀 마시다", emoji: "💧" },
+  "try this": { korean: "이것을 해보다", emoji: "💪" },
+  "take a picture": { korean: "사진을 찍다", emoji: "📸" },
+  "take pictures": { korean: "사진을 찍다", emoji: "📸" },
+  "sit here": { korean: "여기에 앉다", emoji: "🪑" },
+  "come in": { korean: "들어오다", emoji: "🚪" },
+  "ride a bike": { korean: "자전거를 타다", emoji: "🚲" },
+  "have some juice": { korean: "주스를 좀 마시다", emoji: "🧃" },
+  "amy's": { korean: "에이미의 것", emoji: "👧" },
+  "paul's": { korean: "폴의 것", emoji: "👦" },
+  "lena's": { korean: "레나의 것", emoji: "👧" },
+  "jay's": { korean: "제이의 것", emoji: "👦" },
+  "eric's": { korean: "에릭의 것", emoji: "👦" },
+  "rani's": { korean: "라니의 것", emoji: "👧" },
+  "inho's": { korean: "인호의 것", emoji: "👦" },
+  "amber's": { korean: "앰버의 것", emoji: "👧" },
+  "ella's": { korean: "엘라의 것", emoji: "👧" },
+  "mine": { korean: "제 것", emoji: "🙋" },
+  "buttons": { korean: "단추들", emoji: "🔘" },
+  "these": { korean: "이것들", emoji: "👇" },
+  "those": { korean: "저것들", emoji: "👉" },
+  "boots": { korean: "부츠·장화", emoji: "🥾" },
+  "forks": { korean: "포크들", emoji: "🍴" },
+  "spoons": { korean: "숟가락들", emoji: "🥄" },
+  "albums": { korean: "앨범들", emoji: "📔" },
+  "maps": { korean: "지도들", emoji: "🗺️" },
+  "keys": { korean: "열쇠들", emoji: "🔑" },
+  "6:00": { korean: "6시", emoji: "🕕" },
+  "7:00": { korean: "7시", emoji: "🕖" },
+  "7:30": { korean: "7시 30분", emoji: "🕢" },
+  "8:00": { korean: "8시", emoji: "🕗" },
+  "4:20": { korean: "4시 20분", emoji: "🕓" },
+  "2:30": { korean: "2시 30분", emoji: "🕝" },
+  "drawing pictures": { korean: "그림 그리기", emoji: "🎨" },
+  "playing sports": { korean: "운동하기", emoji: "⚽" },
+  "reading science books": { korean: "과학 책 읽기", emoji: "🔬" },
+  "singing songs": { korean: "노래 부르기", emoji: "🎶" },
+  "doing science projects": { korean: "과학 프로젝트 하기", emoji: "🧪" },
+  "look at the stars": { korean: "별 보기", emoji: "⭐" },
+  "do math problems": { korean: "수학 문제 풀기", emoji: "➗" },
+  "play sports": { korean: "운동하기", emoji: "🏅" },
+  "a fruit salad": { korean: "과일 샐러드", emoji: "🥗" },
+  "a chicken sandwich": { korean: "치킨 샌드위치", emoji: "🥪" },
+  "a steak": { korean: "스테이크", emoji: "🥩" },
+  "join a science camp": { korean: "과학 캠프에 참여하다", emoji: "🧪" },
+  "join a ski camp": { korean: "스키 캠프에 참여하다", emoji: "🎿" },
+  "visit my cousins": { korean: "사촌들을 방문하다", emoji: "🧑‍🤝‍🧑" },
+  "visit my uncle": { korean: "삼촌 댁을 방문하다", emoji: "👨" },
+  "learn taekwondo": { korean: "태권도를 배우다", emoji: "🥋" },
+  "take a robot class": { korean: "로봇 수업을 듣다", emoji: "🤖" },
+  "went to the beach": { korean: "해변에 갔다", emoji: "🏖️" },
+  "swam in the sea": { korean: "바다에서 수영했다", emoji: "🏊" },
+  "rode in a boat": { korean: "보트를 탔다", emoji: "🚣" },
+  "went on a trip": { korean: "여행을 갔다", emoji: "✈️" },
+  "went to jeju-do": { korean: "제주도에 갔다", emoji: "🍊" },
+  "long straight hair": { korean: "긴 생머리", emoji: "💇" },
+  "short straight hair": { korean: "짧은 생머리", emoji: "💇‍♂️" },
+  "long curly hair": { korean: "긴 곱슬머리", emoji: "🦱" },
+  "short curly hair": { korean: "짧은 곱슬머리", emoji: "🦱" },
+  "a red t-shirt": { korean: "빨간 티셔츠", emoji: "👕" },
+  "a green t-shirt": { korean: "초록 티셔츠", emoji: "👕" },
+  "a yellow t-shirt": { korean: "노란 티셔츠", emoji: "👕" },
+  "a yellow skirt": { korean: "노란 치마", emoji: "👗" },
+  "a yellow jacket": { korean: "노란 재킷", emoji: "🧥" },
+  "a yellow shirt": { korean: "노란 셔츠", emoji: "👔" },
+  "green pants": { korean: "초록 바지", emoji: "👖" },
+  "white pants": { korean: "하얀 바지", emoji: "👖" },
+  "blue jeans": { korean: "청바지", emoji: "👖" },
+  "rain boots": { korean: "장화", emoji: "🥾" },
+  "two thousand": { korean: "2,000", emoji: "💵" },
+  "ten thousand": { korean: "10,000", emoji: "💵" },
+  "twenty thousand": { korean: "20,000", emoji: "💵" },
+  "thirty thousand": { korean: "30,000", emoji: "💵" },
+  "forty thousand": { korean: "40,000", emoji: "💵" },
+  "tv": { korean: "텔레비전", emoji: "📺" },
+  "bookshelf": { korean: "책장", emoji: "📚" },
+  "ice cream shop": { korean: "아이스크림 가게", emoji: "🍦" },
+  "bookstore": { korean: "서점", emoji: "📚" },
+  "fun park": { korean: "펀 파크", emoji: "🎡" },
+  "water the flowers": { korean: "꽃에 물을 주다", emoji: "🌷" },
+  "grow vegetables": { korean: "채소를 기르다", emoji: "🥕" },
+  "bake cookies": { korean: "쿠키를 굽다", emoji: "🍪" },
+  "fly a drone": { korean: "드론을 날리다", emoji: "🛸" },
+  "go shopping": { korean: "쇼핑하러 가다", emoji: "🛍️" },
+  "play soccer": { korean: "축구하다", emoji: "⚽" },
+  "play basketball": { korean: "농구하다", emoji: "🏀" },
+  "a cold": { korean: "감기", emoji: "🤧" },
+  "a fever": { korean: "열", emoji: "🤒" },
+  "a headache": { korean: "두통", emoji: "🤕" },
+  "a stomachache": { korean: "복통", emoji: "🤢" },
+  "a toothache": { korean: "치통", emoji: "🦷" },
+  "a runny nose": { korean: "콧물", emoji: "🤧" },
+  "robot engineer": { korean: "로봇 엔지니어", emoji: "🤖" },
+  "great": { korean: "아주 좋았어요", emoji: "🤩" },
+  "fun": { korean: "재미있었어요", emoji: "😄" },
+  "good": { korean: "좋았어요", emoji: "👍" },
+  "boring": { korean: "지루했어요", emoji: "🥱" },
+  "small": { korean: "작은", emoji: "📏" },
+  "go home": { korean: "집에 가다", emoji: "🏠" },
+};
+
+function makeG5Option(
+  english: string,
+  vocabLookup: VocabMetaLookup,
+  buildFullKorean: (korean: string, english: string) => string
+): SentenceSlotOption {
+  const key = english.trim().toLowerCase();
+  const extra = G5_EXTRA_META[key];
+  const fromVocab = vocabLookup.get(key);
+  const fromWordMeta = WORD_META_KO[key];
+  const korean = extra?.korean ?? fromVocab?.korean ?? fromWordMeta?.korean ?? english;
+  const emoji = extra?.emoji ?? fromVocab?.emoji ?? fromWordMeta?.emoji ?? "⭐";
+  return {
+    id: key.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""),
+    english,
+    korean,
+    emoji,
+    fullKorean: buildFullKorean(korean, english),
+  };
+}
+
+function fromG5Kind(
+  lesson: Grade5TextbookLesson | null,
+  kind: Grade5SlotKind,
+  fallback: string[],
+  vocabLookup: VocabMetaLookup,
+  buildFullKorean: (korean: string, english: string) => string,
+  max = 5
+): SentenceSlotOption[] {
+  const extracted = lesson
+    ? getGrade5LessonSlotWords(kind, lesson, max).map((x) => x.english)
+    : [];
+  const raw = extracted.length >= 2 ? extracted : fallback;
+  return dedupeAndCap(
+    raw.map((en) => makeG5Option(en, vocabLookup, buildFullKorean)),
+    max
+  );
+}
+
+const G5_TASTE_KO: Record<string, string> = {
+  spicy: "매워요.",
+  salty: "짜요.",
+  sweet: "달아요.",
+  sour: "셔요.",
+  delicious: "맛있어요.",
+  tasty: "맛있어요.",
+  fresh: "신선해요.",
+};
+
+const G5_FUTURE_KO: Record<string, string> = {
+  "go camping": "캠핑을 갈 거예요.",
+  "go to the beach": "해변에 갈 거예요.",
+  "go hiking": "등산을 갈 거예요.",
+  "join a science camp": "과학 캠프에 참여할 거예요.",
+  "join a ski camp": "스키 캠프에 참여할 거예요.",
+  "learn Chinese": "중국어를 배울 거예요.",
+  "learn taekwondo": "태권도를 배울 거예요.",
+  "ride a boat": "보트를 탈 거예요.",
+  "take a piano class": "피아노 수업을 들을 거예요.",
+  "visit my uncle": "삼촌 댁을 방문할 거예요.",
+  "visit my cousins": "사촌들을 방문할 거예요.",
+  "pick up trash": "쓰레기를 주울 거예요.",
+  "save energy": "에너지를 아낄 거예요.",
+};
+
+const G5_PAST_KO: Record<string, string> = {
+  "went camping": "캠핑을 갔어요.",
+  "visited my grandpa": "할아버지 댁을 방문했어요.",
+  "played basketball": "농구를 했어요.",
+  "took many pictures": "사진을 많이 찍었어요.",
+  "ate chicken": "치킨을 먹었어요.",
+  "made a car": "자동차를 만들었어요.",
+  "went to the beach": "해변에 갔어요.",
+  "swam in the sea": "바다에서 수영했어요.",
+  "rode in a boat": "보트를 탔어요.",
+  "went on a trip": "여행을 갔어요.",
+};
+
+const G5_WISH_KO: Record<string, string> = {
+  "go hiking": "등산하러 가고 싶어요.",
+  "go camping": "캠핑하러 가고 싶어요.",
+  "go fishing": "낚시하러 가고 싶어요.",
+  "go iceskating": "스케이트 타러 가고 싶어요.",
+  "learn the guitar": "기타를 배우고 싶어요.",
+  "make a video": "동영상을 만들고 싶어요.",
+  "take a walk": "산책하고 싶어요.",
+  "fly a drone": "드론을 날리고 싶어요.",
+  "water the flowers": "꽃에 물을 주고 싶어요.",
+  "grow vegetables": "채소를 기르고 싶어요.",
+  "bake cookies": "쿠키를 굽고 싶어요.",
+  travel: "여행하고 싶어요.",
+};
+
+const G5_PERMISSION_KO: Record<string, string> = {
+  "borrow your pen": "펜을 빌려도 될까요?",
+  "bring my bag": "가방을 가져와도 될까요?",
+  "use your camera": "카메라를 써도 될까요?",
+  "touch this": "이것을 만져도 될까요?",
+  "drink some water": "물을 좀 마셔도 될까요?",
+  "try this": "이것을 해봐도 될까요?",
+  "take a picture": "사진을 찍어도 될까요?",
+  "take pictures": "사진을 찍어도 될까요?",
+  "sit here": "여기에 앉아도 될까요?",
+  "come in": "들어와도 될까요?",
+  "ride a bike": "자전거를 타도 될까요?",
+  "have some juice": "주스를 좀 마셔도 될까요?",
+};
+
+const G5_ROUTINE_KO: Record<string, string> = {
+  "get up": "일어나",
+  "go to school": "학교에 가",
+  "have lunch": "점심을 먹어",
+  "go home": "집에 가",
+  "get home": "집에 돌아와",
+  "do my homework": "숙제를 해",
+  "have dinner": "저녁을 먹어",
+  "take a bath": "목욕을 해",
+  "walk the dog": "강아지를 산책시켜",
+  exercise: "운동해",
+  "go to bed": "잠자리에 들어",
+};
+
+function buildGrade5SubPatternsForLesson(
+  patternId: string,
+  lesson: Grade5TextbookLesson | null,
+  activeMatch: TextbookLessonMatch | null,
+  vocabLookup: VocabMetaLookup
+): SubPatternPractice[] {
+  const pub = lesson?.publisherId ?? activeMatch?.publisherId;
+  const lno = lesson?.lesson ?? activeMatch?.lessonOrder;
+
+  switch (patternId) {
+    case "g5-p1": {
+      const countryOpts = fromG5Kind(
+        lesson,
+        "country",
+        ["Korea", "Canada", "Australia", "France", "Brazil"],
+        vocabLookup,
+        (ko) => `저는 ${ko}에서 왔어요.`
+      );
+      return [
+        {
+          id: "g5-from",
+          shortLabelEn: "I'm from ___.",
+          shortLabelKo: "출신 나라 말하기",
+          templateEn: "I'm from {slot}.",
+          emptyKorean: "저는 ___에서 왔어요.",
+          options: countryOpts,
+        },
+        {
+          id: "g5-from-feeling",
+          shortLabelEn: "I'm ___.",
+          shortLabelKo: "안부 · 출신 말하기",
+          templateEn: "I'm {slot}.",
+          emptyKorean: "저는 ___예요.",
+          options: dedupeAndCap([
+            makeG5Option("from Korea", vocabLookup, () => "저는 한국에서 왔어요."),
+            makeG5Option("fine", vocabLookup, () => "잘 지내요."),
+            makeG5Option("well", vocabLookup, () => "아주 잘 지내요."),
+          ]).map((o) =>
+            o.english === "from Korea"
+              ? { ...o, korean: "한국 출신", emoji: "🇰🇷" }
+              : o
+          ),
+        },
+      ];
+    }
+
+    case "g5-p2": {
+      const permOpts = fromG5Kind(
+        lesson,
+        "permission-action",
+        ["borrow your pen", "take a picture", "sit here", "use your camera", "drink some water"],
+        vocabLookup,
+        (_ko, en) => G5_PERMISSION_KO[en] ?? `${_ko}해도 될까요?`
+      );
+      return [
+        {
+          id: "g5-can-i",
+          shortLabelEn: "Can I ___?",
+          shortLabelKo: "허락 구하기",
+          templateEn: "Can I {slot}?",
+          emptyKorean: "___해도 될까요?",
+          options: permOpts,
+        },
+      ];
+    }
+
+    case "g5-p3": {
+      // Explicit Cheonjae Ham L2 variant: What are these/those? — They're buttons.
+      if (pub === "cheonjae-ham" && lno === 2) {
+        const pluralOpts = fromG5Kind(
+          lesson,
+          "plural-item",
+          ["buttons", "forks", "spoons", "albums", "maps"],
+          vocabLookup,
+          (ko) => `그것들은 ${withJosa(ko, "이에요/예요")}.`
+        );
+        return [
+          {
+            id: "g5-what-are",
+            shortLabelEn: "What are ___?",
+            shortLabelKo: "복수 지시 질문",
+            templateEn: "What are {slot}?",
+            emptyKorean: "___ 무엇인가요?",
+            options: [
+              makeG5Option("these", vocabLookup, () => "이것들은 무엇인가요?"),
+              makeG5Option("those", vocabLookup, () => "저것들은 무엇인가요?"),
+            ],
+          },
+          {
+            id: "g5-theyre-items",
+            shortLabelEn: "They're ___.",
+            shortLabelKo: "복수 사물 대답",
+            templateEn: "They're {slot}.",
+            emptyKorean: "그것들은 ___예요.",
+            options: pluralOpts,
+          },
+        ];
+      }
+
+      const itemOpts = fromG5Kind(
+        lesson,
+        "possessive-item",
+        ["bottle", "cap", "pen", "helmet", "phone", "sock"],
+        vocabLookup,
+        (ko) => `이 ${withJosa(ko, "은/는")} 누구의 것인가요?`
+      );
+      const ownerOpts = dedupeAndCap(
+        ["Amy's", "Paul's", "Lena's", "Jay's", "mine"].map((en) =>
+          makeG5Option(en, vocabLookup, (ko) => `${withJosa(ko, "이에요/예요")}.`)
+        )
+      );
+      return [
+        {
+          id: "g5-whose",
+          shortLabelEn: "Whose ___ is this?",
+          shortLabelKo: "주인 묻기",
+          templateEn: "Whose {slot} is this?",
+          emptyKorean: "이 ___ 누구의 것인가요?",
+          options: itemOpts,
+        },
+        {
+          id: "g5-its-owner",
+          shortLabelEn: "It's ___.",
+          shortLabelKo: "주인 답하기",
+          templateEn: "It's {slot}.",
+          emptyKorean: "___예요.",
+          options: ownerOpts,
+        },
+      ];
+    }
+
+    case "g5-p4": {
+      const routineOpts = fromG5Kind(
+        lesson,
+        "routine-action",
+        ["get up", "go to school", "go home", "have dinner", "go to bed"],
+        vocabLookup,
+        (_ko, en) => `몇 시에 ${G5_ROUTINE_KO[en] ?? _ko}요?`
+      );
+      const timeOpts = ["6:00", "7:00", "7:30", "8:00", "2:30"].map((t) =>
+        makeG5Option(t, vocabLookup, (ko) => `저는 ${ko}에 일어나요.`)
+      );
+      return [
+        {
+          id: "g5-what-time-do",
+          shortLabelEn: "What time do you ___?",
+          shortLabelKo: "일과 시각 묻기",
+          templateEn: "What time do you {slot}?",
+          emptyKorean: "몇 시에 ___하나요?",
+          options: routineOpts,
+        },
+        {
+          id: "g5-routine-at",
+          shortLabelEn: "I get up at ___.",
+          shortLabelKo: "일과 시각 답하기",
+          templateEn: "I get up at {slot}.",
+          emptyKorean: "저는 ___에 일어나요.",
+          options: timeOpts,
+        },
+      ];
+    }
+
+    case "g5-p5": {
+      // Explicit Mirae L12 variant: What season do you like?
+      if (pub === "mirae" && lno === 12) {
+        const seasonOpts = fromG5Kind(
+          lesson,
+          "season",
+          ["spring", "summer", "fall", "winter"],
+          vocabLookup,
+          (ko) => `저는 ${withJosa(ko, "을/를")} 좋아해요.`
+        );
+        return [
+          {
+            id: "g5-like-season",
+            shortLabelEn: "I like ___.",
+            shortLabelKo: "좋아하는 계절",
+            templateEn: "I like {slot}.",
+            emptyKorean: "저는 ___ 좋아해요.",
+            options: seasonOpts,
+          },
+        ];
+      }
+
+      const subjOpts = fromG5Kind(
+        lesson,
+        "subject",
+        ["English", "Korean", "math", "science", "art", "music", "P.E."],
+        vocabLookup,
+        (ko) => `제가 가장 좋아하는 과목은 ${withJosa(ko, "이에요/예요")}.`
+      );
+      const reasonOpts = [
+        "drawing pictures",
+        "playing sports",
+        "singing songs",
+        "reading science books",
+      ].map((en) =>
+        makeG5Option(en, vocabLookup, (ko) => `저는 ${ko}를 좋아해요.`)
+      );
+      return [
+        {
+          id: "g5-fav-subject",
+          shortLabelEn: "My favorite subject is ___.",
+          shortLabelKo: "좋아하는 과목",
+          templateEn: "My favorite subject is {slot}.",
+          emptyKorean: "제가 가장 좋아하는 과목은 ___이에요.",
+          options: subjOpts,
+        },
+        {
+          id: "g5-like-doing",
+          shortLabelEn: "I like ___.",
+          shortLabelKo: "좋아하는 활동",
+          templateEn: "I like {slot}.",
+          emptyKorean: "저는 ___를 좋아해요.",
+          options: reasonOpts,
+        },
+      ];
+    }
+
+    case "g5-p6": {
+      const foodOpts = fromG5Kind(
+        lesson,
+        "food-item",
+        ["curry", "steak", "spaghetti", "soup", "salad", "pizza"],
+        vocabLookup,
+        (ko) => `${withJosa(ko, "을/를")} 먹고 싶어요.`
+      );
+      const tasteOpts = fromG5Kind(
+        lesson,
+        "taste-adj",
+        ["spicy", "salty", "sweet", "sour", "delicious"],
+        vocabLookup,
+        (_ko, en) => G5_TASTE_KO[en] ?? `${_ko}해요.`
+      );
+      const offerTpl =
+        pub === "cheonjae-kim"
+          ? "Do you want some {slot}?"
+          : "Would you like some {slot}?";
+      const offerCard: SubPatternPractice = {
+        id: "g5-offer-some",
+        shortLabelEn: offerTpl.replace("{slot}", "___"),
+        shortLabelKo: "음식 권하기",
+        templateEn: offerTpl,
+        emptyKorean: "___ 좀 드실래요?",
+        options: fromG5Kind(
+          lesson,
+          "food-item",
+          ["soup", "spaghetti", "salad", "pizza"],
+          vocabLookup,
+          (ko) => `${ko} 좀 드실래요?`
+        ),
+      };
+      const orderCard: SubPatternPractice = {
+        id: "g5-id-like",
+        shortLabelEn: "I'd like ___.",
+        shortLabelKo: "음식 주문하기",
+        templateEn: "I'd like {slot}.",
+        emptyKorean: "___ 먹고 싶어요.",
+        options: foodOpts,
+      };
+      const tasteCard: SubPatternPractice = {
+        id: "g5-its-taste",
+        shortLabelEn: "It's ___.",
+        shortLabelKo: "맛 설명하기",
+        templateEn: "It's {slot}.",
+        emptyKorean: "맛이 ___.",
+        options: tasteOpts,
+      };
+
+      if (pub === "cheonjae-kim" || pub === "visang") {
+        return [offerCard, tasteCard, orderCard];
+      }
+      return [orderCard, offerCard, tasteCard];
+    }
+
+    case "g5-p7": {
+      const planOpts = fromG5Kind(
+        lesson,
+        "future-plan",
+        ["go camping", "go to the beach", "join a science camp", "join a ski camp", "visit my cousins"],
+        vocabLookup,
+        (_ko, en) => G5_FUTURE_KO[en] ?? `${_ko} 할 거예요.`
+      );
+      return [
+        {
+          id: "g5-ill-future",
+          shortLabelEn: "I'll ___.",
+          shortLabelKo: "미래 계획 말하기",
+          templateEn: "I'll {slot}.",
+          emptyKorean: "저는 ___할 거예요.",
+          options: planOpts,
+        },
+        {
+          id: "g5-i-will-future",
+          shortLabelEn: "I will ___.",
+          shortLabelKo: "줄이지 않은 미래 표현",
+          templateEn: "I will {slot}.",
+          emptyKorean: "저는 ___할 거예요.",
+          options: planOpts,
+        },
+      ];
+    }
+
+    case "g5-p8": {
+      const pastOpts = fromG5Kind(
+        lesson,
+        "past-action",
+        ["went to the beach", "visited my grandpa", "swam in the sea", "rode in a boat", "went on a trip"],
+        vocabLookup,
+        (_ko, en) => G5_PAST_KO[en] ?? `${_ko}.`
+      );
+      const adjOpts = ["great", "fun", "good", "boring"].map((en) =>
+        makeG5Option(en, vocabLookup, (ko) => `${ko}.`)
+      );
+      return [
+        {
+          id: "g5-past-did",
+          shortLabelEn: "I ___.",
+          shortLabelKo: "과거 경험 말하기",
+          templateEn: "I {slot}.",
+          emptyKorean: "저는 ___.",
+          options: pastOpts,
+        },
+        {
+          id: "g5-it-was",
+          shortLabelEn: "It was ___.",
+          shortLabelKo: "소감 말하기",
+          templateEn: "It was {slot}.",
+          emptyKorean: "___.",
+          options: adjOpts,
+        },
+      ];
+    }
+
+    case "g5-p9": {
+      const hairOpts = fromG5Kind(
+        lesson,
+        "appearance-hair",
+        ["long curly hair", "short curly hair", "long straight hair", "short straight hair"],
+        vocabLookup,
+        (ko) => `그녀는 ${ko}를 가지고 있어요.`
+      );
+      const clothOpts = fromG5Kind(
+        lesson,
+        "clothing-item",
+        ["a yellow skirt", "a red T-shirt", "a green T-shirt", "a yellow jacket"],
+        vocabLookup,
+        (ko) => `그는 ${withJosa(ko, "을/를")} 입고 있어요.`
+      );
+      return [
+        {
+          id: "g5-has-look",
+          shortLabelEn: "She has ___.",
+          shortLabelKo: "외모 묘사하기",
+          templateEn: "She has {slot}.",
+          emptyKorean: "그녀는 ___를 가지고 있어요.",
+          options: hairOpts,
+        },
+        {
+          id: "g5-wearing",
+          shortLabelEn: "He's wearing ___.",
+          shortLabelKo: "옷차림 말하기",
+          templateEn: "He's wearing {slot}.",
+          emptyKorean: "그는 ___ 입고 있어요.",
+          options: clothOpts,
+        },
+      ];
+    }
+
+    case "g5-p10": {
+      const shopOpts = fromG5Kind(
+        lesson,
+        "plural-shop-item",
+        ["pants", "socks", "shoes", "gloves", "shorts"],
+        vocabLookup,
+        (ko) => `이 ${withJosa(ko, "은/는")} 얼마인가요?`
+      );
+      const wonOpts = [
+        "two thousand",
+        "ten thousand",
+        "twenty thousand",
+        "thirty thousand",
+        "forty thousand",
+      ].map((en) =>
+        makeG5Option(en, vocabLookup, (ko) => `${ko}원이에요.`)
+      );
+      return [
+        {
+          id: "g5-how-much-are",
+          shortLabelEn: "How much are these ___?",
+          shortLabelKo: "복수 물건 가격 묻기",
+          templateEn: "How much are these {slot}?",
+          emptyKorean: "이 ___ 얼마인가요?",
+          options: shopOpts,
+        },
+        {
+          id: "g5-theyre-won",
+          shortLabelEn: "They're ___ won.",
+          shortLabelKo: "가격 답하기",
+          templateEn: "They're {slot} won.",
+          emptyKorean: "___원이에요.",
+          options: wonOpts,
+        },
+      ];
+    }
+
+    case "g5-p11": {
+      const roomItemOpts = fromG5Kind(
+        lesson,
+        "room-item",
+        ["bed", "stove", "pot", "TV", "chair"],
+        vocabLookup,
+        (ko) => `${withJosa(ko, "이/가")} 있어요.`
+      );
+      const roomOpts = fromG5Kind(
+        lesson,
+        "room-name",
+        ["bedroom", "living room", "kitchen", "bathroom", "garden"],
+        vocabLookup,
+        (ko) => `${ko}에 무엇이 있나요?`
+      );
+      return [
+        {
+          id: "g5-whats-in",
+          shortLabelEn: "What's in the ___?",
+          shortLabelKo: "방 안 물건 묻기",
+          templateEn: "What's in the {slot}?",
+          emptyKorean: "___에 무엇이 있나요?",
+          options: roomOpts,
+        },
+        {
+          id: "g5-there-is",
+          shortLabelEn: "There is a ___.",
+          shortLabelKo: "있는 물건 답하기",
+          templateEn: "There is a {slot}.",
+          emptyKorean: "___ 있어요.",
+          options: roomItemOpts,
+        },
+      ];
+    }
+
+    case "g5-p12": {
+      const placeOpts = fromG5Kind(
+        lesson,
+        "place",
+        ["library", "bank", "hospital", "park", "restaurant", "museum"],
+        vocabLookup,
+        (ko) => `${withJosa(ko, "이/가")} 어디에 있나요?`
+      );
+      const nextOpts = fromG5Kind(
+        lesson,
+        "place",
+        ["bank", "library", "park", "restaurant"],
+        vocabLookup,
+        (ko) => `${ko} 옆에 있어요.`
+      );
+      return [
+        {
+          id: "g5-where-is",
+          shortLabelEn: "Where is the ___?",
+          shortLabelKo: "길 묻기",
+          templateEn: "Where is the {slot}?",
+          emptyKorean: "___ 어디에 있나요?",
+          options: placeOpts,
+        },
+        {
+          id: "g5-next-to",
+          shortLabelEn: "It's next to the ___.",
+          shortLabelKo: "위치 안내하기",
+          templateEn: "It's next to the {slot}.",
+          emptyKorean: "___ 옆에 있어요.",
+          options: nextOpts,
+        },
+      ];
+    }
+
+    case "g5-p13": {
+      const isWantDo =
+        (pub === "iscream" && lno === 12) ||
+        (pub === "visang" && lno === 6) ||
+        (pub === "ybm-choi" && lno === 12);
+      const wishOpts = fromG5Kind(
+        lesson,
+        "wish-action",
+        ["go hiking", "fly a drone", "water the flowers", "grow vegetables", "learn the guitar"],
+        vocabLookup,
+        (_ko, en) => G5_WISH_KO[en] ?? `저는 ${_ko}하고 싶어요.`
+      );
+      const jobOpts = fromG5Kind(
+        lesson,
+        "job",
+        ["scientist", "cook", "doctor", "pilot", "farmer"],
+        vocabLookup,
+        (ko) => `저는 ${withJosa(ko, "이/가")} 되고 싶어요.`
+      );
+      const wantDoCard: SubPatternPractice = {
+        id: "g5-want-do",
+        shortLabelEn: "I want to ___.",
+        shortLabelKo: "하고 싶은 일",
+        templateEn: "I want to {slot}.",
+        emptyKorean: "저는 ___하고 싶어요.",
+        options: wishOpts,
+      };
+      const wantBeCard: SubPatternPractice = {
+        id: "g5-want-be",
+        shortLabelEn: "I want to be a ___.",
+        shortLabelKo: "장래희망 말하기",
+        templateEn: "I want to be a {slot}.",
+        emptyKorean: "저는 ___ 되고 싶어요.",
+        options: jobOpts,
+      };
+      return isWantDo ? [wantDoCard, wantBeCard] : [wantBeCard, wantDoCard];
+    }
+
+    case "g5-p14": {
+      const invOpts = fromG5Kind(
+        lesson,
+        "invite-activity",
+        ["go shopping", "go camping", "go hiking", "play soccer"],
+        vocabLookup,
+        (ko, en) => (en.startsWith("play ") ? `우리 ${ko} 하자.` : `우리 ${ko} 가자.`)
+      );
+      const freeCard: SubPatternPractice = {
+        id: "g5-free-time",
+        shortLabelEn: "I ___.",
+        shortLabelKo: "자유시간 활동",
+        templateEn: "I {slot}.",
+        emptyKorean: "저는 ___해요.",
+        options: ["ride a bike", "go hiking", "go camping"].map((en) =>
+          makeG5Option(en, vocabLookup, (ko) => `저는 ${ko}.`)
+        ),
+      };
+      const letsCard: SubPatternPractice = {
+        id: "g5-lets-go",
+        shortLabelEn: "Let's ___.",
+        shortLabelKo: "함께 제안하기",
+        templateEn: "Let's {slot}.",
+        emptyKorean: "우리 ___하자.",
+        options: invOpts,
+      };
+      return pub === "ybm-kim" ? [freeCard, letsCard] : [letsCard, freeCard];
+    }
+
+    case "g5-p15": {
+      const sympOpts = fromG5Kind(
+        lesson,
+        "symptom",
+        ["a cold", "a headache", "a fever", "a stomachache", "a toothache"],
+        vocabLookup,
+        (ko) => `저는 ${withJosa(ko, "이/가")} 있어요.`
+      );
+      return [
+        {
+          id: "g5-have-symptom",
+          shortLabelEn: "I have ___.",
+          shortLabelKo: "증상 말하기",
+          templateEn: "I have {slot}.",
+          emptyKorean: "저는 ___ 있어요.",
+          options: sympOpts,
+        },
+      ];
+    }
+
+    default:
+      return [];
+  }
 }
 
 // ── Complete Korean Translation Map for Textbook Expressions (`교과서 표현`) ──
@@ -2467,6 +3853,348 @@ const EXACT_SENTENCE_KO: Record<string, string> = {
   "i'm fine.": "잘 지내요.",
   "i'm fine, thanks.": "고마워요, 잘 지내요.",
   "this is my friend.": "이 사람은 내 친구예요.",
+  "yes, you can.": "네, 해도 돼요.",
+  // ── Grade 5 Exact Textbook Expression Translations (all 9 publishers, 108 lessons) ──
+  "can i borrow your pen?": "펜을 빌려도 될까요?",
+  "can i drink some water?": "물을 좀 마셔도 될까요?",
+  "can i sit here?": "여기에 앉아도 될까요?",
+  "can i take a picture?": "사진을 찍어도 될까요?",
+  "can i take pictures?": "사진을 찍어도 될까요?",
+  "can i use your camera?": "카메라를 써도 될까요?",
+  "can you see me?": "내가 보이나요?",
+  "do you want some more?": "좀 더 드실래요?",
+  "do you want some soup?": "수프 좀 드실래요?",
+  "e-b-o-n-e-e.": "E-B-O-N-E-E.",
+  "o-l-i-v-i-a.": "O-L-I-V-I-A.",
+  "s-o-m-i-n.": "S-O-M-I-N.",
+  "s-o-p-h-i-a.": "S-O-P-H-I-A.",
+  "s-u-h-o.": "S-U-H-O.",
+  "y-e-j-i.": "Y-E-J-I.",
+  "get some sleep.": "푹 주무세요.",
+  "go ahead.": "어서 하세요.",
+  "please go ahead.": "어서 하세요.",
+  "go straight and turn right.": "직진해서 오른쪽으로 도세요.",
+  "go straight one block and turn left.": "한 블록 직진해서 왼쪽으로 도세요.",
+  "go straight one block and turn right.": "한 블록 직진해서 오른쪽으로 도세요.",
+  "go straight two blocks and turn left.": "두 블록 직진해서 왼쪽으로 도세요.",
+  "go straight two blocks and turn right at the park.": "두 블록 직진해서 공원에서 오른쪽으로 도세요.",
+  "go straight two blocks and turn right.": "두 블록 직진해서 오른쪽으로 도세요.",
+  "have a good time!": "즐거운 시간 보내세요!",
+  "have a good time.": "즐거운 시간 보내세요.",
+  "he has blue eyes and short curly hair.": "그는 파란 눈과 짧은 곱슬머리예요.",
+  "he has short curly hair.": "그는 짧은 곱슬머리예요.",
+  "he has short straight hair.": "그는 짧은 생머리예요.",
+  "he's wearing a green t-shirt.": "그는 초록 티셔츠를 입고 있어요.",
+  "he's wearing a red t-shirt.": "그는 빨간 티셔츠를 입고 있어요.",
+  "he's wearing a yellow jacket and white pants.": "그는 노란 재킷과 흰 바지를 입고 있어요.",
+  "she has long curly hair.": "그녀는 긴 곱슬머리예요.",
+  "she has short curly hair.": "그녀는 짧은 곱슬머리예요.",
+  "she is wearing a yellow shirt and green pants.": "그녀는 노란 셔츠와 초록 바지를 입고 있어요.",
+  "she's wearing a red t-shirt.": "그녀는 빨간 티셔츠를 입고 있어요.",
+  "she's wearing a yellow t-shirt.": "그녀는 노란 티셔츠를 입고 있어요.",
+  "she's wearing a yellow skirt.": "그녀는 노란 치마를 입고 있어요.",
+  "how about at 4:00?": "4시에 어때요?",
+  "how about at two twenty?": "2시 20분에 어때요?",
+  "how about this tuesday?": "이번 주 화요일에 어때요?",
+  "how do you spell your name?": "이름 철자가 어떻게 되나요?",
+  "how much are the pants?": "그 바지는 얼마인가요?",
+  "how much are these gloves?": "이 장갑은 얼마인가요?",
+  "how much are these pants?": "이 바지는 얼마인가요?",
+  "how much are these rain boots?": "이 장화는 얼마인가요?",
+  "how much are these shoes?": "이 신발은 얼마인가요?",
+  "how much are these socks?": "이 양말은 얼마인가요?",
+  "how nice!": "정말 멋지네요!",
+  "how was it?": "어땠나요?",
+  "how was your summer?": "여름방학은 어땠나요?",
+  "how was your vacation?": "방학은 어땠나요?",
+  "how was your weekend?": "주말은 어땠나요?",
+  "how's it going?": "어떻게 지내나요?",
+  "i can't wait.": "정말 기대돼요!",
+  "i get up at 6:00.": "6시에 일어나요.",
+  "i get up at 7.": "7시에 일어나요.",
+  "i get up at 7:30.": "7시 30분에 일어나요.",
+  "i get up at 8.": "8시에 일어나요.",
+  "i get up at six.": "6시에 일어나요.",
+  "i go home at 2:30.": "2시 30분에 집에 가요.",
+  "i have a cold.": "감기에 걸렸어요.",
+  "i have a headache.": "머리가 아파요.",
+  "i have no idea.": "전혀 모르겠어요.",
+  "i like doing science projects.": "과학 프로젝트 하는 것을 좋아해요.",
+  "i like drawing pictures.": "그림 그리는 것을 좋아해요.",
+  "i like fall.": "가을을 좋아해요.",
+  "i like playing sports.": "운동하는 것을 좋아해요.",
+  "i like reading science books.": "과학 책 읽는 것을 좋아해요.",
+  "i like singing songs.": "노래 부르는 것을 좋아해요.",
+  "i like summer because i can swim in the sea.": "바다에서 수영할 수 있어서 여름을 좋아해요.",
+  "i like to do math problems.": "수학 문제 푸는 것을 좋아해요.",
+  "i like to look at the stars.": "별 보는 것을 좋아해요.",
+  "i like to play sports.": "운동하는 것을 좋아해요.",
+  "i ride a bike.": "자전거를 타요.",
+  "i rode in a boat.": "보트를 탔어요.",
+  "i see.": "알겠어요.",
+  "i swam at the beach.": "해변에서 수영했어요.",
+  "i swam in the sea.": "바다에서 수영했어요.",
+  "i visited my cousin in australia.": "호주에 있는 사촌을 방문했어요.",
+  "i visited my grandpa.": "할아버지 댁을 방문했어요.",
+  "i walk my dog at 4:20.": "4시 20분에 강아지를 산책시켜요.",
+  "i want a medium.": "중간 사이즈를 원해요.",
+  "i want red, please.": "빨간색으로 주세요.",
+  "i want to be a cook.": "요리사가 되고 싶어요.",
+  "i want to be a farmer.": "농부가 되고 싶어요.",
+  "i want to be a robot engineer.": "로봇 엔지니어가 되고 싶어요.",
+  "i want to be a scientist.": "과학자가 되고 싶어요.",
+  "i want to fly a drone.": "드론을 날리고 싶어요.",
+  "i want to go hiking.": "등산하러 가고 싶어요.",
+  "i want to grow vegetables.": "채소를 기르고 싶어요.",
+  "i want to make cool robots.": "멋진 로봇을 만들고 싶어요.",
+  "i want to make food.": "음식을 만들고 싶어요.",
+  "i want to water the flowers.": "꽃에 물을 주고 싶어요.",
+  "i went on a trip.": "여행을 갔어요.",
+  "i went to jeju-do.": "제주도에 갔어요.",
+  "i went to the beach.": "해변에 갔어요.",
+  "i will go to a science camp.": "과학 캠프에 갈 거예요.",
+  "i will join a ski camp.": "스키 캠프에 참여할 거예요.",
+  "i will take a robot class.": "로봇 수업을 들을 거예요.",
+  "i'd like a chicken sandwich.": "치킨 샌드위치를 먹고 싶어요.",
+  "i'd like a fruit salad.": "과일 샐러드를 먹고 싶어요.",
+  "i'd like a steak.": "스테이크를 먹고 싶어요.",
+  "i'd like curry.": "카레를 먹고 싶어요.",
+  "i'll go camping.": "캠핑을 갈 거예요.",
+  "i'll go to the beach.": "해변에 갈 거예요.",
+  "i'll join a science camp.": "과학 캠프에 참여할 거예요.",
+  "i'll join a ski camp.": "스키 캠프에 참여할 거예요.",
+  "i'll learn taekwondo.": "태권도를 배울 거예요.",
+  "i'll visit my cousins.": "사촌들을 방문할 거예요.",
+  "i'm from australia.": "호주에서 왔어요.",
+  "i'm from brazil.": "브라질에서 왔어요.",
+  "i'm from canada.": "캐나다에서 왔어요.",
+  "i'm from egypt.": "이집트에서 왔어요.",
+  "i'm from france.": "프랑스에서 왔어요.",
+  "i'm from kenya.": "케냐에서 왔어요.",
+  "i'm from korea.": "한국에서 왔어요.",
+  "i'm good at drawing pictures.": "그림을 잘 그려요.",
+  "is this your bottle?": "이것은 네 물병이니?",
+  "it has a yellow star.": "노란 별이 그려져 있어요.",
+  "it has pink hearts.": "분홍 하트가 그려져 있어요.",
+  "it was fun.": "재미있었어요.",
+  "it was good.": "좋았어요.",
+  "it was great.": "정말 좋았어요.",
+  "it's amber's.": "앰버의 것이에요.",
+  "it's amy's.": "에이미의 것이에요.",
+  "it's ella's.": "엘라의 것이에요.",
+  "it's eric's.": "에릭의 것이에요.",
+  "it's inho's.": "인호의 것이에요.",
+  "it's jay's.": "제이의 것이에요.",
+  "it's lena's.": "레나의 것이에요.",
+  "it's paul's.": "폴의 것이에요.",
+  "it's rani's.": "라니의 것이에요.",
+  "it's mine.": "제 것이에요.",
+  "it's next to the bank.": "은행 옆에 있어요.",
+  "it's next to the library.": "도서관 옆에 있어요.",
+  "it's next to the restaurant.": "식당 옆에 있어요.",
+  "it's on your left.": "왼쪽에 있어요.",
+  "it's on your right.": "오른쪽에 있어요.",
+  "it's salty.": "짜요.",
+  "it's spicy.": "매워요.",
+  "it's sweet.": "달아요.",
+  "let's go camping this weekend.": "이번 주말에 캠핑 가자.",
+  "let's go camping.": "캠핑 가자.",
+  "let's go hiking.": "등산 가자.",
+  "let's go shopping.": "쇼핑하러 가자.",
+  "may i come in?": "들어가도 될까요?",
+  "may i help you?": "도와드릴까요?",
+  "may i take your order?": "주문하시겠어요?",
+  "my favorite subject is p.e.": "제가 가장 좋아하는 과목은 체육이에요.",
+  "my favorite subject is art.": "제가 가장 좋아하는 과목은 미술이에요.",
+  "my favorite subject is math.": "제가 가장 좋아하는 과목은 수학이에요.",
+  "my favorite subject is music.": "제가 가장 좋아하는 과목은 음악이에요.",
+  "my favorite subject is science.": "제가 가장 좋아하는 과목은 과학이에요.",
+  "no problem.": "문제없어요.",
+  "no, it's huy's helmet.": "아니요, 휴이의 헬멧이에요.",
+  "no, it's uju's textbook.": "아니요, 우주의 교과서예요.",
+  "no, it's mine.": "아니요, 제 거예요.",
+  "no, it's not mine.": "아니요, 제 것이 아니에요.",
+  "no, you can't.": "아니요, 안 돼요.",
+  "please try some soup.": "수프 좀 드셔 보세요.",
+  "really?": "정말요?",
+  "same here.": "저도 같아요.",
+  "small, please.": "작은 사이즈로 주세요.",
+  "sorry, but i'm busy.": "미안하지만 바빠요.",
+  "sorry, you can't.": "미안하지만 안 돼요.",
+  "sounds great.": "정말 좋네요.",
+  "sure, you can.": "물론 해도 돼요.",
+  "take this medicine and get some rest.": "이 약을 먹고 좀 쉬세요.",
+  "thanks a lot.": "정말 고마워요.",
+  "that sounds fun.": "재미있겠네요.",
+  "that sounds good.": "좋을 것 같아요.",
+  "that sounds great.": "정말 좋겠네요.",
+  "that's very early!": "정말 일찍이네요!",
+  "that's very early.": "정말 일찍이네요.",
+  "there are flowers in the garden.": "정원에 꽃들이 있어요.",
+  "there are two chairs.": "의자가 두 개 있어요.",
+  "there is a tv in the living room.": "거실에 TV가 있어요.",
+  "there is a bed in the bedroom.": "침실에 침대가 있어요.",
+  "there is a bookshelf.": "책장이 있어요.",
+  "there is a pot in the kitchen.": "부엌에 냄비가 있어요.",
+  "there is a stove.": "가스레인지가 있어요.",
+  "they're 10,000 won.": "10,000원이에요.",
+  "they're 2,000 won.": "2,000원이에요.",
+  "they're 30,000 won.": "30,000원이에요.",
+  "they're buttons.": "단추들이에요.",
+  "they're cheap.": "값이 싸요.",
+  "they're forty thousand won.": "40,000원이에요.",
+  "they're thirty-seven dollars.": "37달러예요.",
+  "they're twenty thousand won.": "20,000원이에요.",
+  "this is the kitchen.": "여기가 부엌이에요.",
+  "very well.": "아주 잘 지내요.",
+  "what a busy day!": "정말 바쁜 하루네요!",
+  "what a nice house!": "정말 멋진 집이네요!",
+  "what are these?": "이것들은 무엇인가요?",
+  "what are those?": "저것들은 무엇인가요?",
+  "what color do you want?": "어떤 색을 원하시나요?",
+  "what did you do during the summer?": "여름 동안 무엇을 했나요?",
+  "what did you do during the vacation?": "방학 동안 무엇을 했나요?",
+  "what did you do last summer?": "지난 여름에 무엇을 했나요?",
+  "what did you do this summer?": "이번 여름에 무엇을 했나요?",
+  "what do you do in your free time?": "자유 시간에 무엇을 하나요?",
+  "what do you want to be?": "무엇이 되고 싶나요?",
+  "what do you want to do?": "무엇을 하고 싶나요?",
+  "what does he look like?": "그는 어떻게 생겼나요?",
+  "what does she look like?": "그녀는 어떻게 생겼나요?",
+  "what is he wearing?": "그는 무엇을 입고 있나요?",
+  "what is she wearing?": "그녀는 무엇을 입고 있나요?",
+  "what is your favorite subject?": "가장 좋아하는 과목이 무엇인가요?",
+  "what season do you like?": "어떤 계절을 좋아하나요?",
+  "what size do you want?": "어떤 사이즈를 원하시나요?",
+  "what time do you get up?": "몇 시에 일어나나요?",
+  "what time do you go home?": "몇 시에 집에 가나요?",
+  "what time do you walk your dog?": "몇 시에 강아지를 산책시키나요?",
+  "what will you do this summer?": "이번 여름에 무엇을 할 건가요?",
+  "what will you do this winter?": "이번 겨울에 무엇을 할 건가요?",
+  "what would you like?": "무엇을 드시겠어요?",
+  "what's in the bedroom?": "침실에 무엇이 있나요?",
+  "what's in the kitchen?": "부엌에 무엇이 있나요?",
+  "what's in the living room?": "거실에 무엇이 있나요?",
+  "what's wrong?": "어디가 불편한가요?",
+  "what's your favorite subject?": "가장 좋아하는 과목이 무엇인가요?",
+  "where are you from?": "어느 나라에서 왔나요?",
+  "where is the fun park?": "펀 파크가 어디에 있나요?",
+  "where is the baseball park?": "야구장이 어디에 있나요?",
+  "where is the bookstore?": "서점이 어디에 있나요?",
+  "where is the ice cream shop?": "아이스크림 가게가 어디에 있나요?",
+  "where is the library?": "도서관이 어디에 있나요?",
+  "where is the park?": "공원이 어디에 있나요?",
+  "where is the restaurant?": "식당이 어디에 있나요?",
+  "whose bottle is this?": "이 물병은 누구의 것인가요?",
+  "whose cap is this?": "이 모자는 누구의 것인가요?",
+  "whose helmet is this?": "이 헬멧은 누구의 것인가요?",
+  "whose pen is that?": "저 펜은 누구의 것인가요?",
+  "whose pen is this?": "이 펜은 누구의 것인가요?",
+  "whose phone is this?": "이 휴대폰은 누구의 것인가요?",
+  "whose sock is this?": "이 양말은 누구의 것인가요?",
+  "would you like some spaghetti?": "스파게티 좀 드실래요?",
+  "yes, it's mine.": "네, 제 거예요.",
+  "you can't touch this.": "이것은 만지면 안 돼요.",
+  // Grade 6 common expressions
+  "what grade are you in?": "몇 학년인가요?",
+  "i'm in the sixth grade.": "저는 6학년이에요.",
+  "where is your classroom?": "교실이 어디에 있나요?",
+  "where's the english classroom?": "영어 교실이 어디에 있나요?",
+  "it's on the first floor.": "1층에 있어요.",
+  "it's on the second floor.": "2층에 있어요.",
+  "it's on the third floor.": "3층에 있어요.",
+  "it's on the fourth floor.": "4층에 있어요.",
+  "it's on the sixth floor.": "6층에 있어요.",
+  "when is your birthday?": "생일이 언제인가요?",
+  "when is the field trip?": "현장체험학습이 언제인가요?",
+  "when is the dance festival?": "댄스 축제가 언제인가요?",
+  "when is the book festival?": "책 축제가 언제인가요?",
+  "when is the school festival?": "학교 축제가 언제인가요?",
+  "when is earth day?": "지구의 날이 언제인가요?",
+  "i can't wait!": "정말 기대돼요!",
+  "why are you happy?": "왜 기쁜가요?",
+  "why are you so happy?": "왜 그렇게 기쁜가요?",
+  "why are you sad?": "왜 슬픈가요?",
+  "good job!": "잘했어요!",
+  "good for you.": "잘하고 있어요.",
+  "good for you!": "잘하고 있어요!",
+  "congratulations!": "축하해요!",
+  "let me see.": "어디 보자.",
+  "that's not right.": "그건 맞지 않아요.",
+  "that's a good idea.": "좋은 생각이에요.",
+  "that's a good plan.": "좋은 계획이에요.",
+  "that's a nice plan.": "멋진 계획이에요.",
+  "that's great!": "정말 잘됐네요!",
+  "i think so, too.": "저도 그렇게 생각해요.",
+  "i don't think so.": "저는 그렇게 생각하지 않아요.",
+  "what do you think?": "어떻게 생각하나요?",
+  "i think it's boring.": "지루한 것 같아요.",
+  "i think it's difficult.": "어려운 것 같아요.",
+  "i think it's easy.": "쉬운 것 같아요.",
+  "i think it's fun.": "재미있는 것 같아요.",
+  "i think it looks bright.": "밝아 보이는 것 같아요.",
+  "we should save energy.": "우리는 에너지를 아껴야 해요.",
+  "we should save water.": "우리는 물을 아껴야 해요.",
+  "we should save the earth.": "우리는 지구를 지켜야 해요.",
+  "we should save the world.": "우리는 세상을 지켜야 해요.",
+  "we should recycle things.": "우리는 물건을 재활용해야 해요.",
+  "don't forget to use a cup.": "컵을 사용하는 걸 잊지 마세요.",
+  "don't forget to recycle cans and bottles.": "캔과 병을 재활용하는 걸 잊지 마세요.",
+  "how about planting trees?": "나무를 심는 게 어때요?",
+  "how about picking up trash?": "쓰레기를 줍는 게 어때요?",
+  "how about turning off the water?": "물을 잠그는 게 어때요?",
+  "how about using the stairs?": "계단을 이용하는 게 어때요?",
+  "how often do you exercise?": "얼마나 자주 운동하나요?",
+  "how often do you work out?": "얼마나 자주 운동하나요?",
+  "how often do you eat vegetables?": "얼마나 자주 채소를 먹나요?",
+  "how often do you eat fast food?": "얼마나 자주 패스트푸드를 먹나요?",
+  "how often do you wash your hands?": "얼마나 자주 손을 씻나요?",
+  "how often do you brush your teeth?": "얼마나 자주 이를 닦나요?",
+  "once a day.": "하루에 한 번요.",
+  "twice a week.": "일주일에 두 번요.",
+  "three times a day.": "하루에 세 번요.",
+  "three times a week.": "일주일에 세 번요.",
+  "four times a week.": "일주일에 네 번요.",
+  "what are you going to do this weekend?": "이번 주말에 무엇을 할 건가요?",
+  "what are you going to do this afternoon?": "오늘 오후에 무엇을 할 건가요?",
+  "what are you going to do after school?": "방과 후에 무엇을 할 건가요?",
+  "what are you going to do tomorrow?": "내일 무엇을 할 건가요?",
+  "i'm going to stay home.": "집에 머무를 거예요.",
+  "i'm going to meet my friends.": "친구들을 만날 거예요.",
+  "i'm going to bake cookies.": "쿠키를 구울 거예요.",
+  "i'm going to go swimming.": "수영하러 갈 거예요.",
+  "i'm going to go camping.": "캠핑 갈 거예요.",
+  "i'm going to play soccer.": "축구를 할 거예요.",
+  "i'm going to go to the library.": "도서관에 갈 거예요.",
+  "i'm going to visit a new middle school.": "새 중학교를 방문할 거예요.",
+  "i have a fever.": "열이 나요.",
+  "i have a runny nose.": "콧물이 나요.",
+  "i have a stomachache.": "배가 아파요.",
+  "i have a toothache.": "이가 아파요.",
+  "get some rest.": "좀 쉬세요.",
+  "take some medicine and get some rest.": "약을 먹고 좀 쉬세요.",
+  "you should take some medicine.": "약을 좀 먹어야 해요.",
+  "take this with warm water.": "따뜻한 물과 함께 드세요.",
+  "who painted the picture?": "누가 이 그림을 그렸나요?",
+  "who drew this painting?": "누가 이 그림을 그렸나요?",
+  "who made this ship?": "누가 이 배를 만들었나요?",
+  "van gogh did.": "반 고흐가 그렸어요.",
+  "van gogh painted it.": "반 고흐가 그것을 그렸어요.",
+  "sin saimdang did.": "신사임당이 그렸어요.",
+  "yi sunsin did.": "이순신 장군님이 만드셨어요.",
+  "did you paint the wall?": "벽에 색칠을 했니?",
+  "yes, i did.": "네, 했어요.",
+  "no, i didn't.": "아니요, 안 했어요.",
+  "how was your trip?": "여행은 어땠나요?",
+  "it was great. i went to a museum.": "멋졌어요. 박물관에 갔어요.",
+  "what would you like to have?": "무엇을 드시겠어요?",
+  "i feel the same.": "저도 같은 기분이에요.",
+  "thanks for helping me.": "도와줘서 고마워요.",
+  "i'm taller than you.": "내가 너보다 키가 더 커요.",
+  "i'm faster than you.": "내가 너보다 더 빨라요.",
+  "it's taller than the tree.": "나무보다 더 커요.",
+  "how fast!": "정말 빠르네요!",
+  "they are ten thousand won.": "만 원이에요.",
 };
 
 function lookupKoTerm(term: string): string {

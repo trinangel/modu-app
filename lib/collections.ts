@@ -1,5 +1,5 @@
 import { WordCollection, GameWordSource, VocabWord } from "./types";
-import { GRADE3_WORDS, vocabularyData } from "./data";
+import { GRADE3_WORDS, SUPPORT_WORDS, vocabularyData } from "./data";
 
 export const COLLECTIONS_STORAGE_KEY = "modu-word-collections";
 export const LEGACY_STARRED_KEY = "modu-starred";
@@ -30,6 +30,11 @@ const wordLookupMap = new Map<string, VocabWord>();
 for (const w of vocabularyData) {
   wordLookupMap.set(w.id, w);
   wordLookupMap.set((w.word || w.english).toLowerCase(), w);
+}
+for (const w of SUPPORT_WORDS) {
+  wordLookupMap.set(w.id, w);
+  const key = (w.word || w.english).toLowerCase();
+  if (!wordLookupMap.has(key)) wordLookupMap.set(key, w);
 }
 
 export function createDefaultCollection(initialWordIds: string[] = []): WordCollection {
@@ -89,7 +94,7 @@ export function saveCollectionsToStorage(collections: WordCollection[]): void {
     localStorage.setItem(COLLECTIONS_STORAGE_KEY, JSON.stringify(collections));
     const allIds = getAllCollectedWordIds(collections);
     localStorage.setItem(LEGACY_STARRED_KEY, JSON.stringify(Array.from(allIds)));
-  } catch {}
+  } catch { }
 }
 
 /** Returns a Set of all word IDs saved in at least one collection. */
@@ -147,11 +152,11 @@ export function updateCollectionMeta(
   return collections.map((col) =>
     col.id === collectionId
       ? {
-          ...col,
-          name: trimmed,
-          emoji: emoji ?? col.emoji,
-          updatedAt: Date.now(),
-        }
+        ...col,
+        name: trimmed,
+        emoji: emoji ?? col.emoji,
+        updatedAt: Date.now(),
+      }
       : col
   );
 }
@@ -223,7 +228,19 @@ export function getWordsForGameSource(
 
   if (source.type === "all-collections") {
     const ids = getAllCollectedWordIds(collections);
-    return vocabularyData.filter((w) => ids.has(w.id));
+    return [...vocabularyData, ...SUPPORT_WORDS].filter((w) => ids.has(w.id));
+  }
+
+  if (source.type === "lesson") {
+    return vocabularyData.filter(
+      (w) =>
+        w.grade === source.grade &&
+        w.textbookTags?.some(
+          (t) =>
+            t.publisherId === source.publisherId &&
+            (source.lesson === "all" || t.lesson === source.lesson)
+        )
+    );
   }
 
   if (source.type === "category") {
@@ -231,8 +248,8 @@ export function getWordsForGameSource(
       source.grade === 3
         ? GRADE3_WORDS
         : source.grade === "all"
-        ? vocabularyData
-        : vocabularyData.filter((w) => w.grade === source.grade);
+          ? vocabularyData
+          : vocabularyData.filter((w) => w.grade === source.grade);
 
     if (!source.category || source.category === "All") {
       return basePool;

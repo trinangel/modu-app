@@ -29,6 +29,10 @@ body {
   background: transparent;
   color: var(--foreground);
   font-family: var(--font-ui);
+  letter-spacing: 0.025em;
+  line-height: 1.55;
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
 /* Custom Pastel Gradient Pointer Cursor for Interactive Controls */
@@ -89,6 +93,10 @@ h1, h2, h3, h4, button, nav, input, select, textarea {
 /* 2. General Interface UI (Headers, nav tabs, buttons, badges, labels) -> Londrina Solid (EN) + Jua (KO) */
 .font-ui {
   font-family: var(--font-ui);
+  letter-spacing: 0.025em;
+  line-height: 1.55;
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
 .font-ui-en {
@@ -97,6 +105,20 @@ h1, h2, h3, h4, button, nav, input, select, textarea {
 
 .font-ui-ko {
   font-family: var(--font-ui-ko);
+  letter-spacing: 0.025em;
+  line-height: 1.55;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+/* Standard readability utility for Korean Jua copy across current & future components */
+.font-jua-readable {
+  font-family: var(--font-ui-ko);
+  font-weight: 400;
+  letter-spacing: 0.025em;
+  line-height: 1.6;
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
 /* 3. Flashcards & Learning Content ONLY -> Fredoka (EN) + Poor Story (KO) */
@@ -104,6 +126,8 @@ h1, h2, h3, h4, button, nav, input, select, textarea {
 .font-fredoka,
 .font-quicksand {
   font-family: var(--font-english);
+  letter-spacing: 0.01em;
+  word-break: normal;
 }
 
 .font-korean,

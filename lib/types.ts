@@ -4,6 +4,13 @@ export type ViewId = "dashboard" | "vocabulary" | "myset" | "phonics" | "sentenc
 export type VoiceGender = "female" | "male";
 
 // ── Shared vocabulary word shape (used by vocab-database.ts & data.ts)
+export interface VocabTextbookTag {
+  publisherId: PublisherId;
+  lesson: number;
+  /** Optional custom lesson chip label (e.g. "Hello ABC" for lesson 0) */
+  lessonLabel?: string;
+}
+
 export interface VocabWord {
   id: string;
   word: string;
@@ -18,6 +25,14 @@ export interface VocabWord {
   emoji: string;
   exampleSentence: string;
   exampleKorean: string;
+  /** Optional textbook publisher/lesson tags for deduplicated curriculum decks (e.g. Grade 4) */
+  textbookTags?: VocabTextbookTag[];
+  /** Distinguishes official textbook Key Words from Support Words ("문장 필수") */
+  sourceType?: "curriculum" | "support";
+  /** Functional group label for Support Words (e.g. "대명사 · 관사") */
+  supportGroup?: string;
+  /** Optional transformation/context hint displayed on the card (e.g. "go → went") */
+  supportHint?: string;
 }
 
 // ── Custom Word Collections (단어장 / 나만의 단어장)
@@ -35,6 +50,7 @@ export interface WordCollection {
 export type GameWordSource =
   | { type: "collection"; collectionId: string }
   | { type: "category"; grade: Grade | "all"; category?: string }
+  | { type: "lesson"; grade: Grade; publisherId: PublisherId; lesson: number | "all" }
   | { type: "all-collections" };
 
 // ── Textbook-Aligned Sentence Pattern Types ──────────────────────────────────
@@ -45,6 +61,7 @@ export type PublisherId =
   | "cheonjae-lee"
   | "cheonjae-kim"
   | "iscream"
+  | "visang"
   | "ybm-kim"
   | "ybm-choi";
 
@@ -84,6 +101,8 @@ export interface TextbookLessonMatch {
   grammarFocusKo?: string;
   /** Phonics focus label for the textbook unit (if specified) */
   phonicsFocus?: string;
+  /** Cultural / Into the World / History note for the textbook unit (if specified) */
+  specialNote?: string;
 }
 
 export interface SentenceSlotOption {

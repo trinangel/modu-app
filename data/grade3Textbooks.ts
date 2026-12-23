@@ -27,7 +27,7 @@ function parseKeyWords(raw: string): string[] {
   const push = (w: string) => {
     const t = w.trim();
     if (!t) return;
-    const norm = t === "I" ? "I" : t.toLowerCase();
+    const norm = t === "I" || t === "T-shirt" ? t : t.toLowerCase();
     if (!out.includes(norm)) out.push(norm);
   };
   for (const part of raw.split(",")) {
@@ -63,6 +63,7 @@ function lesson(
 
 export const GRADE3_TEXTBOOK_LESSONS: TextbookLesson[] = [
   // ── 1. Mirae (Kang, 2022)
+  lesson("mirae", 0, "Hello ABC World", [], "apple, banana, cat, dog, egg, fish, guitar, hat, in, jam, king, lion, monkey, name, octopus, pen, quiz, robot, sun, tomato, up, violin, water, box, yellow, zoo"),
   lesson("mirae", 1, "Hi, I'm Olly", ["Hello. / Hi. I'm Suho.", "Nice to meet you. - Nice to meet you, too.", "Bye. / Goodbye."], "hello, hi, bye, goodbye, I, you, nice, meet"),
   lesson("mirae", 2, "Sit Down, Please", ["Sit down, please. - Okay.", "Thank you. - You're welcome."], "sit, stand, close, open, come"),
   lesson("mirae", 3, "What's This?", ["What's this(that)? - It's a pencil.", "I'm sorry. - That's okay."], "bag, ball, book, chair, cup, pencil"),
@@ -93,7 +94,7 @@ export const GRADE3_TEXTBOOK_LESSONS: TextbookLesson[] = [
   lesson("iscream", 2, "What's This?", ["What's this[that]? - It's a pen.", "Look."], "this, that, it, doll, pen, look, book, a, tape, map, egg, fish, go, hat"),
   lesson("iscream", 3, "Stand Up, Please", ["Stand up, please. - Okay.", "Great!"], "sit, down, jump, go, good, please, open, door, stand, up, great, come, here, close, there, the, okay, ink, kite, lemon"),
   lesson("iscream", 4, "Do You Like Pandas?", ["Do you like pandas? - Yes, I do. / No, I don't.", "I (don't) like pandas."], "do, like, yes, not, panda, tiger, bird, pig, duck, horse, lion, monkey, mom, name, orange"),
-  lesson("iscream", 5, "How Many Apples?", ["How many apples? - Three apples.", "Thank you."], "many, kiwi, banana, tomato, potato, carrot, one, two, three, four, five, thank, six, how, queen, run, sun, tiger, up"),
+  lesson("iscream", 5, "How Many Apples?", ["How many apples? - Three apples.", "Thank you."], "many, kiwi, banana, tomato, potato, carrot, one, two, three, four, five, thank, six, how, queen, run, sun, up"),
   lesson("iscream", 6, "What Color Is It?", ["What color is it? - It's red.", "How about you?"], "color, white, red, blue, green, purple, black, orange, yellow, T-shirt, about, violin, wind, box, zoo"),
   lesson("iscream", 7, "I Can Swim", ["Can you swim? - Yes, I can. / No, I can't.", "I can swim. / I can't swim."], "can, swim, dance, skate, ski, sorry, so, climb, fast, well"),
   lesson("iscream", 8, "Do You Have a Pencil?", ["Do you have a pencil? - Yes, I do. / No, I don't.", "I have a pencil. / I don't have a pencil."], "have, notebook, eraser, pencil, ruler, cake, glue"),

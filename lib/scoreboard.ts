@@ -35,6 +35,7 @@ export function saveScoreboard(records: ScoreRecord[]): void {
       STORAGE_KEY,
       JSON.stringify(records.slice(0, MAX_STORED_RECORDS))
     );
+    window.dispatchEvent(new Event("modu-scoreboard-updated"));
   } catch {}
 }
 

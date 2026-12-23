@@ -19,6 +19,7 @@ import {
 import { VocabWord, VoiceGender } from "@/lib/types";
 import { vocabularyData, GRADE3_WORDS } from "@/lib/data";
 import { speakText } from "@/lib/tts";
+import { addReviewWordId, removeReviewWordId } from "@/lib/reviewWords";
 
 type CheckStyle = "reveal" | "options" | "typing";
 type CheckOutcome = "got_it" | "review_again";
@@ -283,6 +284,11 @@ export default function SelfCheckPanel({
         ...prev,
         [currentWord.id]: outcome,
       }));
+      if (outcome === "review_again") {
+        addReviewWordId(currentWord.id);
+      } else {
+        removeReviewWordId(currentWord.id);
+      }
 
       const pool =
         outcome === "got_it" ? GOT_IT_MESSAGES : REVIEW_AGAIN_MESSAGES;

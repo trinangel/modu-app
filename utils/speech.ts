@@ -1,4 +1,4 @@
-import { vocabularyData } from "@/lib/data";
+import { SUPPORT_WORDS, vocabularyData } from "@/lib/data";
 
 export const SINGLE_VOICE_ID = "r1f5oiDGYrQsMq2gAEdf";
 
@@ -413,7 +413,7 @@ function normalizeSentenceKey(text: string): string {
 function getSentenceSlugMap(): Map<string, string> {
   if (!sentenceSlugMap) {
     sentenceSlugMap = new Map<string, string>();
-    for (const w of vocabularyData) {
+    for (const w of [...vocabularyData, ...SUPPORT_WORDS]) {
       const sentence = w.exampleSentence?.trim();
       const parentWord = (w.word || w.english || "").trim();
       if (!sentence || !parentWord) continue;

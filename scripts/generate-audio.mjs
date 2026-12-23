@@ -247,6 +247,45 @@ function collectPhonics() {
   return { chantByLetter, examples };
 }
 
+function collectSupportWords() {
+  const srcPath = path.join(ROOT_DIR, "data", "supportWords.ts");
+  if (!fs.existsSync(srcPath)) return [];
+  const src = fs.readFileSync(srcPath, "utf8");
+  const bySlug = new Map();
+  for (const m of src.matchAll(/\["((?:[^"\\]|\\.)+)",\s*"/g)) {
+    const text = m[1].replace(/\\"/g, '"').trim();
+    const slug = toWordAudioSlug(text);
+    if (!text || !slug || bySlug.has(slug)) continue;
+    bySlug.set(slug, { text, slug });
+  }
+  return [...bySlug.values()];
+}
+
+function collectAdditionalVocabExamples() {
+  const files = [
+    "vocabExamplesGrade3.ts",
+    "vocabExamplesGrade4.ts",
+    "vocabExamplesGrade5.ts",
+    "vocabExamplesGrade6.ts",
+  ];
+  const bySlug = new Map();
+  for (const file of files) {
+    const srcPath = path.join(ROOT_DIR, "data", file);
+    if (!fs.existsSync(srcPath)) continue;
+    const src = fs.readFileSync(srcPath, "utf8");
+    for (const m of src.matchAll(
+      /"((?:[^"\\]|\\.)+)":\s*\{\s*en:\s*"((?:[^"\\]|\\.)*)",\s*ko:\s*"((?:[^"\\]|\\.)*)"\s*,?\s*\}/g
+    )) {
+      const key = m[1].replace(/\\"/g, '"').trim();
+      const en = m[2].replace(/\\"/g, '"').trim();
+      const slug = toWordAudioSlug(key);
+      if (!slug || !en || bySlug.has(slug)) continue;
+      bySlug.set(slug, { slug, text: en });
+    }
+  }
+  return [...bySlug.values()];
+}
+
 function collectPatternSentences(existingVocabSentenceKeys, extraSentences = []) {
   const candidates = [];
   const push = (raw) => {
@@ -254,7 +293,12 @@ function collectPatternSentences(existingVocabSentenceKeys, extraSentences = [])
     if (clean) candidates.push(clean);
   };
 
-  for (const file of ["grade3SentencePatterns.ts", "grade4SentencePatterns.ts"]) {
+  for (const file of [
+    "grade3SentencePatterns.ts",
+    "grade4SentencePatterns.ts",
+    "grade5SentencePatterns.ts",
+    "grade6SentencePatterns.ts",
+  ]) {
     const srcPath = path.join(ROOT_DIR, "data", file);
     if (!fs.existsSync(srcPath)) continue;
     const src = fs.readFileSync(srcPath, "utf8");
@@ -263,6 +307,11 @@ function collectPatternSentences(existingVocabSentenceKeys, extraSentences = [])
       for (const s of m[1].matchAll(/"((?:[^"\\]|\\.)*)"/g)) push(s[1]);
     }
     for (const m of src.matchAll(/spokenSentence:\s*"((?:[^"\\]|\\.)*)"/g)) {
+      push(m[1]);
+    }
+    for (const m of src.matchAll(
+      /g[56]Match\(\s*"[^"]+",\s*\d+,\s*"((?:[^"\\]|\\.)*)"/g
+    )) {
       push(m[1]);
     }
     for (const m of src.matchAll(/examples:\s*\[([\s\S]*?)\],\s*\r?\n\s*teacherTip:/g)) {
@@ -307,6 +356,12 @@ async function collectTextbookAudio() {
   const pat3 = await load("grade3SentencePatterns.ts");
   const tb4 = await load("grade4Textbooks.ts");
   const pat4 = await load("grade4SentencePatterns.ts");
+  const tb5 = await load("grade5Textbooks.ts");
+  const tb6 = await load("grade6Textbooks.ts");
+  const pat6Src = fs.readFileSync(
+    path.join(ROOT_DIR, "data", "grade6SentencePatterns.ts"),
+    "utf8"
+  );
   const words = new Map(); // slug -> text
   const sentences = [];
 
@@ -358,11 +413,39 @@ async function collectTextbookAudio() {
     }
   }
 
+  for (const l of tb5.GRADE5_TEXTBOOK_LESSONS) {
+    for (const w of tb5.getGrade5SpeakableWords(l)) {
+      const slug = toWordAudioSlug(w);
+      if (slug && !words.has(slug)) words.set(slug, w);
+    }
+    for (const s of tb5.getGrade5LessonSentences(l)) sentences.push(s);
+  }
+
+  for (const l of tb6.GRADE6_TEXTBOOK_LESSONS) {
+    for (const w of tb6.getGrade6SpeakableWords(l)) {
+      const slug = toWordAudioSlug(w);
+      if (slug && !words.has(slug)) words.set(slug, w);
+    }
+    for (const w of tb6.getGrade6LessonSupportWords(l)) {
+      const slug = toWordAudioSlug(w);
+      if (slug && !words.has(slug)) words.set(slug, w);
+    }
+    for (const s of tb6.getGrade6LessonSentences(l)) sentences.push(s);
+  }
+  for (const m of pat6Src.matchAll(/canonicalSentences:\s*\[([^\]]*)\]/g)) {
+    for (const s of m[1].matchAll(/"((?:[^"\\]|\\.)*)"/g)) {
+      sentences.push(s[1].replace(/\\"/g, '"'));
+    }
+  }
+
   return {
     words,
     sentences,
     lessonCount:
-      tb3.GRADE3_TEXTBOOK_LESSONS.length + tb4.GRADE4_TEXTBOOK_LESSONS.length,
+      tb3.GRADE3_TEXTBOOK_LESSONS.length +
+      tb4.GRADE4_TEXTBOOK_LESSONS.length +
+      tb5.GRADE5_TEXTBOOK_LESSONS.length +
+      tb6.GRADE6_TEXTBOOK_LESSONS.length,
   };
 }
 
@@ -370,9 +453,13 @@ let REUSED_FROM_VOCAB = [];
 
 async function buildTasks() {
   const vocab = collectVocabularyWords();
+  const extraExamples = collectAdditionalVocabExamples();
   const existingVocabSentenceKeys = new Set(
-    vocab
-      .map((v) => v.exampleSentence?.trim().replace(/\s+/g, " ").toLowerCase())
+    [
+      ...vocab.map((v) => v.exampleSentence),
+      ...extraExamples.map((e) => e.text),
+    ]
+      .map((s) => s?.trim().replace(/\s+/g, " ").toLowerCase())
       .filter(Boolean)
   );
   const textbook = await collectTextbookAudio();
@@ -410,10 +497,17 @@ async function buildTasks() {
   for (const [slug, text] of textbook.words) {
     add("words", slug, formatSpokenText(text), HINTS.word, VOICE_SETTINGS, text);
   }
+  // Grade 3–6 Support Words share the same single `words/` bank (deduplicated by slug)
+  for (const sw of collectSupportWords()) {
+    add("words", sw.slug, formatSpokenText(sw.text), HINTS.word, VOICE_SETTINGS, sw.text);
+  }
 
   for (const v of vocab) {
     if (!v.exampleSentence) continue;
     add("sentences", v.slug, v.exampleSentence, HINTS.sentence, SENTENCE_VOICE_SETTINGS, `${v.slug}: "${v.exampleSentence}"`);
+  }
+  for (const ex of extraExamples) {
+    add("sentences", ex.slug, ex.text, HINTS.sentence, SENTENCE_VOICE_SETTINGS, `${ex.slug}: "${ex.text}"`);
   }
 
   for (const p of patternSentences) {

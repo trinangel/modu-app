@@ -1,17 +1,23 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import {
   BookOpen,
   MessageCircle,
   Sparkles,
   ChevronRight,
+  ChevronDown,
   Zap,
   CheckCircle2,
   Star,
   Gamepad2,
 } from "lucide-react";
-import { Grade, ViewId, WordCollection } from "@/lib/types";
+import { Grade, PublisherId, ViewId, WordCollection } from "@/lib/types";
+import {
+  formatPublisherLabel,
+  loadTextbookSelection,
+  saveTextbookSelection,
+} from "@/lib/textbookSelection";
 import {
   DEFAULT_COLLECTION_ID,
   createDefaultCollection,
@@ -28,14 +34,37 @@ import PhonicsModule from "@/components/PhonicsModule";
 import SentencesModule from "@/components/SentencesModule";
 import MySetView from "@/components/MySetView";
 import MatchingGameModule from "@/components/MatchingGameModule";
+import TextbookOnboardingModal from "@/components/TextbookOnboardingModal";
+import AccountMenu from "@/components/AccountMenu";
+import EmojiAuthModal from "@/components/EmojiAuthModal";
+import AccountSettingsModal from "@/components/AccountSettingsModal";
+import ReviewWordsModal from "@/components/ReviewWordsModal";
+import GameRecordsModal from "@/components/GameRecordsModal";
+import {
+  clearScoreboardForMode,
+  loadScoreboard,
+  saveScoreboard,
+  type ScoreRecord,
+} from "@/lib/scoreboard";
+import {
+  REVIEW_WORDS_EVENT,
+  clearReviewWordIds,
+  loadReviewWordIds,
+  mergeReviewWordIds,
+  removeReviewWordId,
+  saveReviewWordIds,
+} from "@/lib/reviewWords";
+import {
+  SOUND_SETTING_EVENT,
+  loadSoundEnabled,
+  saveSoundEnabled,
+} from "@/lib/soundSettings";
+import {
+  mergeScoreboardRecords,
+  mergeWordCollections,
+  type StudentProfilePublic,
+} from "@/lib/studentAuth";
 import { getGradeUiCopy } from "@/utils/gradeLanguage";
-
-const grades: { grade: Grade; label: string; emoji: string }[] = [
-  { grade: 3, label: "3학년", emoji: "🌱" },
-  { grade: 4, label: "4학년", emoji: "🌊" },
-  { grade: 5, label: "5학년", emoji: "🔮" },
-  { grade: 6, label: "6학년", emoji: "🚀" },
-];
 
 const gradeMeta: Record<
   Grade,
@@ -145,6 +174,9 @@ const gradeMeta: Record<
 
 export default function Home() {
   const [grade, setGrade] = useState<Grade>(3);
+  const [selectedPublisher, setSelectedPublisher] = useState<PublisherId | "all">("all");
+  const [isTextbookPickerOpen, setIsTextbookPickerOpen] = useState<boolean>(false);
+  const [isFirstVisitPicker, setIsFirstVisitPicker] = useState<boolean>(false);
   const [view, setView] = useState<ViewId>("dashboard");
   const [collections, setCollections] = useState<WordCollection[]>(() => [
     createDefaultCollection(),
@@ -153,17 +185,255 @@ export default function Home() {
     useState<string>(DEFAULT_COLLECTION_ID);
   const [collectionsHydrated, setCollectionsHydrated] =
     useState<boolean>(false);
+  const [studentProfile, setStudentProfile] =
+    useState<StudentProfilePublic | null>(null);
+  const [authModalOpen, setAuthModalOpen] = useState<boolean>(false);
+  const [authModalTab, setAuthModalTab] = useState<"login" | "register">(
+    "login"
+  );
+  const [settingsModalOpen, setSettingsModalOpen] = useState<boolean>(false);
+  const [reviewModalOpen, setReviewModalOpen] = useState<boolean>(false);
+  const [gameRecordsModalOpen, setGameRecordsModalOpen] = useState<boolean>(false);
+  const [reviewWordIds, setReviewWordIds] = useState<string[]>([]);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
+  const [scoreboardCache, setScoreboardCache] = useState<ScoreRecord[]>([]);
+  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const skipNextSyncRef = useRef<boolean>(false);
 
-  // Load collections from localStorage on client mount
+  const applyAuthenticatedProfile = useCallback(
+    (profile: StudentProfilePublic, mode: "session" | "login" | "register") => {
+      skipNextSyncRef.current = true;
+      setStudentProfile(profile);
+
+      // Apply grade + publisher from profile
+      const normalizedPub = saveTextbookSelection(
+        profile.grade,
+        profile.publisher
+      );
+      setGrade(profile.grade);
+      setSelectedPublisher(normalizedPub);
+      setIsFirstVisitPicker(false);
+      setIsTextbookPickerOpen(false);
+
+      // Merge collections locally & persist to localStorage
+      setCollections((prevLocal) => {
+        const merged =
+          mode === "login"
+            ? mergeWordCollections(prevLocal, profile.saved_words.collections)
+            : mode === "session"
+            ? mergeWordCollections(prevLocal, profile.saved_words.collections)
+            : profile.saved_words.collections;
+        saveCollectionsToStorage(merged);
+        return merged;
+      });
+
+      // Merge scoreboard records into localStorage
+      const localScores = loadScoreboard();
+      const remoteScores = Array.isArray(profile.progress?.scoreboard)
+        ? profile.progress.scoreboard
+        : [];
+      const mergedScores = mergeScoreboardRecords(localScores, remoteScores);
+      setScoreboardCache(mergedScores);
+      try {
+        // Write directly without re-triggering sync event loop
+        window.localStorage.setItem(
+          "modu-scoreboard-v1",
+          JSON.stringify(mergedScores.slice(0, 60))
+        );
+      } catch {
+        // Ignore storage errors
+      }
+
+      // Merge review words list & apply synced sound setting
+      const localReviews = loadReviewWordIds();
+      const remoteReviews = Array.isArray(profile.progress?.reviewWordIds)
+        ? profile.progress.reviewWordIds
+        : [];
+      const mergedReviews = mergeReviewWordIds(localReviews, remoteReviews);
+      setReviewWordIds(mergedReviews);
+      saveReviewWordIds(mergedReviews, false);
+
+      if (typeof profile.progress?.soundEnabled === "boolean") {
+        setSoundEnabled(profile.progress.soundEnabled);
+        saveSoundEnabled(profile.progress.soundEnabled, false);
+      }
+    },
+    []
+  );
+
+  // Load collections, scoreboard, saved Grade + Textbook selection, and optional session on mount
   useEffect(() => {
+    let loadedCols: WordCollection[] = [createDefaultCollection()];
     try {
-      const loaded = loadCollectionsFromStorage();
-      setCollections(loaded);
+      loadedCols = loadCollectionsFromStorage();
+      setCollections(loadedCols);
       setCollectionsHydrated(true);
     } catch {
       setCollectionsHydrated(true);
     }
-  }, []);
+    setScoreboardCache(loadScoreboard());
+    setReviewWordIds(loadReviewWordIds());
+    setSoundEnabled(loadSoundEnabled());
+
+    const savedSelection = loadTextbookSelection();
+    if (savedSelection) {
+      setGrade(Number(savedSelection.grade) as Grade);
+      setSelectedPublisher(savedSelection.publisher);
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/profile", { cache: "no-store" });
+        const data = (await res.json().catch(() => null)) as {
+          authenticated?: boolean;
+          profile?: StudentProfilePublic | null;
+        } | null;
+        if (cancelled) return;
+        if (data?.authenticated && data.profile) {
+          applyAuthenticatedProfile(data.profile, "session");
+          return;
+        }
+      } catch {
+        // Network offline or env missing: keep seamless guest mode
+      }
+      if (!cancelled && !savedSelection) {
+        setIsFirstVisitPicker(true);
+        setIsTextbookPickerOpen(true);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [applyAuthenticatedProfile]);
+
+  // Listen for game scoreboard updates so signed-in students auto-sync progress
+  useEffect(() => {
+    const handleScoreUpdate = () => {
+      const latest = loadScoreboard();
+      setScoreboardCache(latest);
+      if (!studentProfile) return;
+      void fetch("/api/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ progress: { scoreboard: latest } }),
+      }).catch(() => {
+        // Best-effort background sync
+      });
+    };
+    window.addEventListener("modu-scoreboard-updated", handleScoreUpdate);
+    return () =>
+      window.removeEventListener("modu-scoreboard-updated", handleScoreUpdate);
+  }, [studentProfile]);
+
+  // Listen for review words & sound setting updates across views and sync when signed in
+  useEffect(() => {
+    const handleReviewUpdate = () => {
+      const latest = loadReviewWordIds();
+      setReviewWordIds(latest);
+      if (!studentProfile) return;
+      void fetch("/api/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ progress: { reviewWordIds: latest } }),
+      }).catch(() => {
+        // Best-effort background sync
+      });
+    };
+    const handleSoundUpdate = () => {
+      const latest = loadSoundEnabled();
+      setSoundEnabled(latest);
+      if (!studentProfile) return;
+      void fetch("/api/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ progress: { soundEnabled: latest } }),
+      }).catch(() => {
+        // Best-effort background sync
+      });
+    };
+    window.addEventListener(REVIEW_WORDS_EVENT, handleReviewUpdate);
+    window.addEventListener(SOUND_SETTING_EVENT, handleSoundUpdate);
+    return () => {
+      window.removeEventListener(REVIEW_WORDS_EVENT, handleReviewUpdate);
+      window.removeEventListener(SOUND_SETTING_EVENT, handleSoundUpdate);
+    };
+  }, [studentProfile]);
+
+  // Debounced auto-sync of grade, publisher, and saved word collections when signed in
+  useEffect(() => {
+    if (!collectionsHydrated || !studentProfile) return;
+    if (skipNextSyncRef.current) {
+      skipNextSyncRef.current = false;
+      return;
+    }
+    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = setTimeout(() => {
+      void fetch("/api/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          grade,
+          publisher: selectedPublisher,
+          saved_words: { collections },
+        }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data: { profile?: StudentProfilePublic } | null) => {
+          if (data?.profile) {
+            skipNextSyncRef.current = true;
+            setStudentProfile(data.profile);
+          }
+        })
+        .catch(() => {
+          // Best-effort background sync
+        });
+    }, 600);
+    return () => {
+      if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+    };
+  }, [grade, selectedPublisher, collections, collectionsHydrated, studentProfile]);
+
+  const handleOpenLogin = () => {
+    setAuthModalTab("login");
+    setAuthModalOpen(true);
+  };
+
+  const handleOpenRegister = () => {
+    setAuthModalTab("register");
+    setAuthModalOpen(true);
+  };
+
+  const handleLogout = async () => {
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } catch {
+      // Ignore network errors and clear local session state
+    }
+    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+    setStudentProfile(null);
+    // Keep guest localStorage intact for zero-barrier transition
+    saveScoreboard(loadScoreboard());
+  };
+
+  const handleTextbookSelect = (nextGrade: Grade, nextPub: PublisherId | "all") => {
+    const normalized = saveTextbookSelection(nextGrade, nextPub);
+    setGrade(nextGrade);
+    setSelectedPublisher(normalized);
+    setIsTextbookPickerOpen(false);
+    setIsFirstVisitPicker(false);
+  };
+
+  const handlePublisherOnlyChange = (nextPub: PublisherId | "all") => {
+    const normalized = saveTextbookSelection(grade, nextPub);
+    setSelectedPublisher(normalized);
+  };
+
+  const openTextbookPicker = () => {
+    setIsFirstVisitPicker(false);
+    setIsTextbookPickerOpen(true);
+  };
 
   // Persist collections to localStorage whenever they change after hydration
   useEffect(() => {
@@ -288,7 +558,7 @@ export default function Home() {
   return (
     <div className="min-h-screen flex flex-col bg-gradient-to-b from-amber-50/90 via-orange-50/50 to-sky-50/60 text-slate-800 antialiased selection:bg-amber-200 selection:text-amber-950">
       {/* ───────────────────────────────────────────────────────────── */}
-      {/* Top Navigation & Grade Selector Header                        */}
+      {/* Top Navigation Header                                         */}
       {/* ───────────────────────────────────────────────────────────── */}
       <header className="sticky top-0 z-50 shrink-0 w-full bg-white/95 backdrop-blur-md border-b border-amber-200/80 shadow-xs transition-all">
         <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-10">
@@ -314,81 +584,105 @@ export default function Home() {
             </button>
 
             {/* Center Navigation Tabs (5 Strictly Equal-Width Tabs, Same Size Across Grades 3-6, Zero Cutoff) */}
-            <nav className="hidden md:grid grid-cols-5 gap-2.5 flex-1 max-w-[820px] min-w-0">
+            <nav className="hidden md:grid grid-cols-5 gap-2 flex-1 max-w-[700px] min-w-0">
               <button
                 onClick={() => setView("dashboard")}
-                className={`modu-tactile-btn w-full h-12 lg:h-14 px-2 rounded-xl text-base lg:text-lg xl:text-xl flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${
-                  view === "dashboard"
-                    ? "bg-amber-400 text-amber-950 border-amber-500 shadow-xs"
-                    : "bg-amber-50/70 border-amber-200/80 text-slate-700 hover:text-amber-950 hover:bg-amber-100/70 hover:border-amber-300"
-                }`}
+                className={`modu-tactile-btn w-full h-12 lg:h-14 px-2 rounded-xl text-base lg:text-lg xl:text-xl flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${view === "dashboard"
+                  ? "bg-amber-400 text-amber-950 border-amber-500 shadow-xs"
+                  : "bg-amber-50/70 border-amber-200/80 text-slate-700 hover:text-amber-950 hover:bg-amber-100/70 hover:border-amber-300"
+                  }`}
               >
                 <span>{ui.nav.home}</span>
               </button>
               <button
                 onClick={() => setView("phonics")}
-                className={`modu-tactile-btn w-full h-12 lg:h-14 px-2 rounded-xl text-base lg:text-lg xl:text-xl flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${
-                  view === "phonics"
-                    ? "bg-amber-500 text-white border-amber-600 shadow-xs"
-                    : "bg-amber-50/70 border-amber-200/80 text-slate-700 hover:text-amber-900 hover:bg-amber-100/70 hover:border-amber-300"
-                }`}
+                className={`modu-tactile-btn w-full h-12 lg:h-14 px-2 rounded-xl text-base lg:text-lg xl:text-xl flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${view === "phonics"
+                  ? "bg-amber-500 text-white border-amber-600 shadow-xs"
+                  : "bg-amber-50/70 border-amber-200/80 text-slate-700 hover:text-amber-900 hover:bg-amber-100/70 hover:border-amber-300"
+                  }`}
               >
                 <span>{ui.nav.phonics}</span>
               </button>
               <button
                 onClick={() => setView("vocabulary")}
-                className={`modu-tactile-btn w-full h-12 lg:h-14 px-2 rounded-xl text-base lg:text-lg xl:text-xl flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${
-                  view === "vocabulary"
-                    ? "bg-indigo-600 text-white border-indigo-700 shadow-xs"
-                    : "bg-amber-50/70 border-amber-200/80 text-slate-700 hover:text-indigo-800 hover:bg-amber-100/70 hover:border-amber-300"
-                }`}
+                className={`modu-tactile-btn w-full h-12 lg:h-14 px-2 rounded-xl text-base lg:text-lg xl:text-xl flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${view === "vocabulary"
+                  ? "bg-indigo-600 text-white border-indigo-700 shadow-xs"
+                  : "bg-amber-50/70 border-amber-200/80 text-slate-700 hover:text-indigo-800 hover:bg-amber-100/70 hover:border-amber-300"
+                  }`}
               >
                 <span>{ui.nav.vocabulary}</span>
               </button>
               <button
                 onClick={() => setView("sentences")}
-                className={`modu-tactile-btn w-full h-12 lg:h-14 px-2 rounded-xl text-base lg:text-lg xl:text-xl flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${
-                  view === "sentences"
-                    ? "bg-rose-500 text-white border-rose-600 shadow-xs"
-                    : "bg-amber-50/70 border-amber-200/80 text-slate-700 hover:text-rose-800 hover:bg-amber-100/70 hover:border-amber-300"
-                }`}
+                className={`modu-tactile-btn w-full h-12 lg:h-14 px-2 rounded-xl text-base lg:text-lg xl:text-xl flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${view === "sentences"
+                  ? "bg-rose-500 text-white border-rose-600 shadow-xs"
+                  : "bg-amber-50/70 border-amber-200/80 text-slate-700 hover:text-rose-800 hover:bg-amber-100/70 hover:border-amber-300"
+                  }`}
               >
                 <span>{ui.nav.sentences}</span>
               </button>
               <button
                 onClick={() => setView("game")}
-                className={`modu-tactile-btn w-full h-12 lg:h-14 px-2 rounded-xl text-base lg:text-lg xl:text-xl flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${
-                  view === "game"
-                    ? "bg-emerald-500 text-white border-emerald-600 shadow-xs"
-                    : "bg-amber-50/70 border-amber-200/80 text-slate-700 hover:text-emerald-800 hover:bg-amber-100/70 hover:border-amber-300"
-                }`}
+                className={`modu-tactile-btn w-full h-12 lg:h-14 px-2 rounded-xl text-base lg:text-lg xl:text-xl flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${view === "game"
+                  ? "bg-emerald-500 text-white border-emerald-600 shadow-xs"
+                  : "bg-amber-50/70 border-amber-200/80 text-slate-700 hover:text-emerald-800 hover:bg-amber-100/70 hover:border-amber-300"
+                  }`}
               >
                 <span>{ui.nav.game}</span>
               </button>
             </nav>
 
-            {/* Right Action Cluster (Consistent Width Across Grades 3-6) */}
-            <div className="flex items-center gap-2 shrink-0">
+            {/* Right Action Cluster: Persistent Textbook Switcher + My Wordbook + Account Menu */}
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={openTextbookPicker}
+                title="학년 및 교과서 변경하기"
+                className={`modu-tactile-btn h-11 sm:h-12 lg:h-14 px-2 sm:px-3 rounded-xl text-xs sm:text-sm lg:text-base font-bold shadow-xs whitespace-nowrap cursor-pointer flex items-center gap-1 border-2 transition-colors ${meta.bannerVoicePill}`}
+              >
+                <BookOpen size={16} className="shrink-0" />
+                <span className="max-w-[92px] sm:max-w-[138px] truncate">
+                  {grade}학년 · {formatPublisherLabel(grade, selectedPublisher)}
+                </span>
+                <ChevronDown size={13} className="shrink-0 opacity-75" />
+              </button>
+
               {/* My Practice Set Button — Consistent Width Across Grades */}
               <button
                 onClick={() => setView("myset")}
-                className={`modu-tactile-btn h-12 lg:h-14 sm:min-w-[164px] xl:min-w-[184px] px-3.5 rounded-xl text-base lg:text-lg xl:text-xl shadow-xs whitespace-nowrap cursor-pointer flex items-center justify-center gap-2 border-2 ${
-                  view === "myset"
-                    ? "bg-gradient-to-r from-amber-400 to-amber-500 text-white border-amber-500 shadow-sm"
-                    : "bg-amber-50 text-amber-950 hover:bg-amber-100 border-amber-200/90"
-                }`}
+                className={`modu-tactile-btn h-11 sm:h-12 lg:h-14 sm:min-w-[126px] xl:min-w-[152px] px-2.5 sm:px-3 rounded-xl text-xs sm:text-sm lg:text-base shadow-xs whitespace-nowrap cursor-pointer flex items-center justify-center gap-1.5 border-2 ${view === "myset"
+                  ? "bg-gradient-to-r from-amber-400 to-amber-500 text-white border-amber-500 shadow-sm"
+                  : "bg-amber-50 text-amber-950 hover:bg-amber-100 border-amber-200/90"
+                  }`}
               >
                 <span className="hidden sm:inline">{ui.nav.myWordbook}</span>
                 <span
-                  className={`min-w-[28px] h-7 px-2 rounded-lg text-sm lg:text-base flex items-center justify-center ${
-                    view === "myset"
-                      ? "bg-white text-amber-600"
-                      : "bg-amber-400 text-white"
-                  }`}
+                  className={`min-w-[24px] h-6 px-1.5 rounded-lg text-xs lg:text-sm flex items-center justify-center ${view === "myset"
+                    ? "bg-white text-amber-600"
+                    : "bg-amber-400 text-white"
+                    }`}
                 >
                   {starredIds.size}
                 </span>
               </button>
+
+              <AccountMenu
+                profile={studentProfile}
+                reviewWordCount={reviewWordIds.length}
+                onOpenLogin={handleOpenLogin}
+                onOpenRegister={handleOpenRegister}
+                onOpenMyWordbook={() => setView("myset")}
+                onOpenReviewWords={() => {
+                  setReviewWordIds(loadReviewWordIds());
+                  setReviewModalOpen(true);
+                }}
+                onOpenGameRecords={() => {
+                  setScoreboardCache(loadScoreboard());
+                  setGameRecordsModalOpen(true);
+                }}
+                onOpenSettings={() => setSettingsModalOpen(true)}
+                onLogout={handleLogout}
+              />
             </div>
           </div>
 
@@ -396,79 +690,49 @@ export default function Home() {
           <div className="grid md:hidden grid-cols-5 gap-1.5 pb-2.5 pt-2 border-t border-amber-100/70">
             <button
               onClick={() => setView("dashboard")}
-              className={`modu-tactile-btn h-11 px-2 rounded-xl text-base flex items-center justify-center whitespace-nowrap ${
-                view === "dashboard"
-                  ? "bg-amber-400 text-amber-950 shadow-xs"
-                  : "bg-amber-50/70 text-slate-600 hover:text-amber-950"
-              }`}
+              className={`modu-tactile-btn h-11 px-2 rounded-xl text-base flex items-center justify-center whitespace-nowrap ${view === "dashboard"
+                ? "bg-amber-400 text-amber-950 shadow-xs"
+                : "bg-amber-50/70 text-slate-600 hover:text-amber-950"
+                }`}
             >
               <span className="truncate">{ui.nav.home}</span>
             </button>
             <button
               onClick={() => setView("phonics")}
-              className={`modu-tactile-btn h-11 px-2 rounded-xl text-base flex items-center justify-center whitespace-nowrap ${
-                view === "phonics"
-                  ? "bg-amber-500 text-white shadow-xs"
-                  : "bg-amber-50/70 text-slate-600 hover:text-amber-900"
-              }`}
+              className={`modu-tactile-btn h-11 px-2 rounded-xl text-base flex items-center justify-center whitespace-nowrap ${view === "phonics"
+                ? "bg-amber-500 text-white shadow-xs"
+                : "bg-amber-50/70 text-slate-600 hover:text-amber-900"
+                }`}
             >
               <span className="truncate">{ui.nav.phonics}</span>
             </button>
             <button
               onClick={() => setView("vocabulary")}
-              className={`modu-tactile-btn h-11 px-2 rounded-xl text-base flex items-center justify-center whitespace-nowrap ${
-                view === "vocabulary"
-                  ? "bg-indigo-500 text-white shadow-xs"
-                  : "bg-amber-50/70 text-slate-600 hover:text-indigo-800"
-              }`}
+              className={`modu-tactile-btn h-11 px-2 rounded-xl text-base flex items-center justify-center whitespace-nowrap ${view === "vocabulary"
+                ? "bg-indigo-500 text-white shadow-xs"
+                : "bg-amber-50/70 text-slate-600 hover:text-indigo-800"
+                }`}
             >
               <span className="truncate">{ui.nav.vocabulary}</span>
             </button>
             <button
               onClick={() => setView("sentences")}
-              className={`modu-tactile-btn h-11 px-2 rounded-xl text-base flex items-center justify-center whitespace-nowrap ${
-                view === "sentences"
-                  ? "bg-rose-500 text-white shadow-xs"
-                  : "bg-amber-50/70 text-slate-600 hover:text-rose-800"
-              }`}
+              className={`modu-tactile-btn h-11 px-2 rounded-xl text-base flex items-center justify-center whitespace-nowrap ${view === "sentences"
+                ? "bg-rose-500 text-white shadow-xs"
+                : "bg-amber-50/70 text-slate-600 hover:text-rose-800"
+                }`}
             >
               <span className="truncate">{ui.nav.sentences}</span>
             </button>
             <button
               onClick={() => setView("game")}
-              className={`modu-tactile-btn h-11 px-2 rounded-xl text-base flex items-center justify-center whitespace-nowrap ${
-                view === "game"
-                  ? "bg-emerald-500 text-white shadow-xs"
-                  : "bg-amber-50/70 text-slate-600 hover:text-emerald-800"
-              }`}
+              className={`modu-tactile-btn h-11 px-2 rounded-xl text-base flex items-center justify-center whitespace-nowrap ${view === "game"
+                ? "bg-emerald-500 text-white shadow-xs"
+                : "bg-amber-50/70 text-slate-600 hover:text-emerald-800"
+                }`}
             >
               <span className="truncate">{ui.nav.game}</span>
             </button>
-          </div>
-
-          {/* Grade-Based Pastel Color-Coded Selector Bar (3rd Red/Coral, 4th Yellow, 5th Green, 6th Blue) */}
-          <div className="flex items-center justify-between gap-3 py-3 sm:py-3.5 border-t border-amber-100/80">
-            <span className="text-base sm:text-lg lg:text-xl text-amber-950 pr-1 flex items-center whitespace-nowrap shrink-0">
-              <span>{ui.nav.gradeLabel}</span>
-            </span>
-
-            <div className="grid grid-cols-4 gap-3 sm:gap-4 flex-1">
-              {([3, 4, 5, 6] as Grade[]).map((g) => {
-                const gm = gradeMeta[g];
-                const isActive = grade === g;
-                return (
-                  <button
-                    key={g}
-                    onClick={() => setGrade(g)}
-                    className={`modu-tactile-btn h-12 lg:h-14 px-3 sm:px-5 rounded-xl text-base sm:text-lg lg:text-xl flex items-center justify-center gap-2 whitespace-nowrap border-2 cursor-pointer ${
-                      isActive ? gm.btnActive : gm.btnInactive
-                    }`}
-                  >
-                    <span>{ui.nav.gradeButton(g)}</span>
-                  </button>
-                );
-              })}
-            </div>
           </div>
         </div>
       </header>
@@ -528,13 +792,12 @@ export default function Home() {
       {/* Wide Main Container (Streamlined Whitespace & Low Load)       */}
       {/* ───────────────────────────────────────────────────────────── */}
       <main
-        className={`w-full max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-10 ${
-          view === "dashboard"
-            ? "flex-1 flex flex-col justify-center py-5 sm:py-6"
-            : view === "myset"
+        className={`w-full max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-10 ${view === "dashboard"
+          ? "flex-1 flex flex-col justify-center py-5 sm:py-6"
+          : view === "myset"
             ? "py-4 sm:py-5"
             : "py-6 sm:py-8"
-        }`}
+          }`}
       >
         {view === "dashboard" && (
           <div className="animate-bounce-in">
@@ -599,11 +862,17 @@ export default function Home() {
             collections={collections}
             onToggleWordInCollection={handleToggleWordInCollection}
             onCreateCollectionWithWord={handleCreateCollectionWithWord}
+            selectedPublisher={selectedPublisher}
+            onOpenTextbookPicker={openTextbookPicker}
+            onSelectPublisher={handlePublisherOnlyChange}
           />
         )}
 
         {view === "myset" && (
           <MySetView
+            grade={grade}
+            selectedPublisher={selectedPublisher}
+            onOpenTextbookPicker={openTextbookPicker}
             starredIds={starredIds}
             toggleStar={toggleStar}
             setView={setView}
@@ -622,18 +891,92 @@ export default function Home() {
         )}
 
         {view === "sentences" && (
-          <SentencesModule grade={grade} setView={setView} />
+          <SentencesModule
+            grade={grade}
+            setView={setView}
+            selectedPublisher={selectedPublisher}
+            onOpenTextbookPicker={openTextbookPicker}
+            onSelectPublisher={handlePublisherOnlyChange}
+          />
         )}
 
         {view === "game" && (
           <MatchingGameModule
             grade={grade}
+            selectedPublisher={selectedPublisher}
+            onOpenTextbookPicker={openTextbookPicker}
             setView={setView}
             collections={collections}
             initialCollectionId={activeCollectionId}
           />
         )}
       </main>
+
+      <TextbookOnboardingModal
+        isOpen={isTextbookPickerOpen}
+        isFirstVisit={isFirstVisitPicker}
+        initialGrade={grade}
+        initialPublisher={selectedPublisher}
+        onSelect={handleTextbookSelect}
+        onClose={() => setIsTextbookPickerOpen(false)}
+      />
+
+      <EmojiAuthModal
+        isOpen={authModalOpen}
+        initialTab={authModalTab}
+        currentGrade={grade}
+        currentPublisher={selectedPublisher}
+        localCollections={collections}
+        localScoreboard={scoreboardCache}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthenticated={(profile, mode) =>
+          applyAuthenticatedProfile(profile, mode)
+        }
+      />
+
+      <AccountSettingsModal
+        isOpen={settingsModalOpen}
+        profile={studentProfile}
+        soundEnabled={soundEnabled}
+        onSoundEnabledChange={(next) => {
+          setSoundEnabled(next);
+          saveSoundEnabled(next);
+        }}
+        onClose={() => setSettingsModalOpen(false)}
+        onUpdated={(profile) => {
+          skipNextSyncRef.current = true;
+          setStudentProfile(profile);
+          const normalizedPub = saveTextbookSelection(
+            profile.grade,
+            profile.publisher
+          );
+          setGrade(profile.grade);
+          setSelectedPublisher(normalizedPub);
+        }}
+      />
+
+      <ReviewWordsModal
+        isOpen={reviewModalOpen}
+        wordIds={reviewWordIds}
+        onClose={() => setReviewModalOpen(false)}
+        onRemoveWord={(wordId) => {
+          setReviewWordIds(removeReviewWordId(wordId));
+        }}
+        onClearAll={() => {
+          setReviewWordIds(clearReviewWordIds());
+        }}
+        onGoToMyWordbook={() => setView("myset")}
+      />
+
+      <GameRecordsModal
+        isOpen={gameRecordsModalOpen}
+        grade={grade}
+        records={scoreboardCache}
+        onClearAll={() => {
+          setScoreboardCache(clearScoreboardForMode());
+        }}
+        onClose={() => setGameRecordsModalOpen(false)}
+      />
     </div>
   );
 }

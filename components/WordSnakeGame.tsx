@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { Grade, VocabWord, VoiceGender } from "@/lib/types";
 import { speakText } from "@/lib/tts";
+import { addReviewWordId } from "@/lib/reviewWords";
 import { tGrade } from "@/utils/gradeLanguage";
 import {
   ScoreRecord,
@@ -45,7 +46,7 @@ interface Props {
 
 type Pos = { r: number; c: number };
 type Tile = Pos & { word: VocabWord; span: number; rowSpan: number };
-type Status = "ready" | "countdown" | "playing" | "crashed" | "over";
+type Status = "ready" | "waiting" | "playing" | "crashed" | "over";
 type SpeedPreset = "slow" | "normal" | "fast";
 type LivesPreset = 3 | 5 | 99; // 99 = Unlimited (∞)
 
@@ -70,7 +71,6 @@ interface GameState {
   best: number;
   eaten: number;
   status: Status;
-  countdown: number | null;
   message: string;
   flash: { id: string; kind: "good" | "bad" } | null;
   popup: { r: number; c: number; text: string; key: number } | null;
@@ -174,6 +174,20 @@ const KEY_DIRS: Record<string, Pos> = {
 
 const same = (a: Pos, b: Pos) => a.r === b.r && a.c === b.c;
 const isOpposite = (a: Pos, b: Pos) => a.r === -b.r && a.c === -b.c;
+
+function isReverseIntoNeck(snake: Pos[], currentDir: Pos, nextDir: Pos): boolean {
+  if (snake.length > 1 && isOpposite(currentDir, nextDir)) return true;
+  const head = snake[0];
+  const neck = snake[1];
+  if (!head || !neck) return false;
+  const rawNext = { r: head.r + nextDir.r, c: head.c + nextDir.c };
+  if (same(rawNext, neck)) return true;
+  const wrappedNext = {
+    r: (rawNext.r + ROWS) % ROWS,
+    c: (rawNext.c + COLS) % COLS,
+  };
+  return same(wrappedNext, neck);
+}
 
 function buildSnakeOfLength(length: number): Pos[] {
   const targetLen = Math.max(2, length);
@@ -411,7 +425,6 @@ function newGame(
     best,
     eaten: 0,
     status: "ready",
-    countdown: null,
     message: "시작 버튼을 누르고, 뜻에 맞는 영어 단어를 먹어요!",
     flash: null,
     popup: null,
@@ -439,7 +452,29 @@ export default function WordSnakeGame({
   const [scoreRecords, setScoreRecords] = useState<ScoreRecord[]>([]);
   const [isNewHighScore, setIsNewHighScore] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [targetPulse, setTargetPulse] = useState<boolean>(false);
+  const targetPulseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const targetMissCountRef = useRef<number>(0);
   const rootRef = useRef<HTMLDivElement>(null);
+
+  const triggerTargetHighlight = useCallback(() => {
+    if (targetPulseTimerRef.current) {
+      clearTimeout(targetPulseTimerRef.current);
+    }
+    setTargetPulse(true);
+    targetPulseTimerRef.current = setTimeout(() => {
+      setTargetPulse(false);
+      targetPulseTimerRef.current = null;
+    }, 1100);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (targetPulseTimerRef.current) {
+        clearTimeout(targetPulseTimerRef.current);
+      }
+    };
+  }, []);
   const gradeRef = useRef<Grade>(grade);
   gradeRef.current = grade;
   const savedThisRunRef = useRef<boolean>(false);
@@ -546,76 +581,6 @@ export default function WordSnakeGame({
     }
   };
 
-  // ── Controls ──
-  const skipCountdown = useCallback(() => {
-    const s = gs.current;
-    if (s.status !== "countdown") return;
-    s.countdown = null;
-    s.status = "playing";
-    render();
-  }, [render]);
-
-  const steer = useCallback(
-    (dir: Pos) => {
-      if (showHowToPlay || showScoreboard) return;
-      const s = gs.current;
-      if (s.status === "ready") {
-        s.status = "countdown";
-        s.countdown = 3;
-        s.queue = [];
-        s.message = "뜻에 맞는 정답 영어 단어를 찾아요! 🐛";
-        if (settingsRef.current.soundEnabled) {
-          speakText(s.target.word || s.target.english, {
-            gender: voiceGender,
-            rate: 0.85,
-          });
-        }
-        render();
-        return;
-      }
-      // During the 3-2-1 countdown pause, allow pre-aiming the caterpillar's head
-      // (as long as it does not point backward into its own neck segment)
-      if (s.status === "countdown") {
-        const head = s.snake[0];
-        const neck = s.snake[1];
-        const nextCell = { r: head.r + dir.r, c: head.c + dir.c };
-        if (!neck || !same(nextCell, neck)) {
-          s.dir = dir;
-          s.queue = [];
-          render();
-        }
-        return;
-      }
-      if (s.status !== "playing") return;
-      const last = s.queue.length ? s.queue[s.queue.length - 1] : s.dir;
-      if (same(last, dir) || isOpposite(last, dir)) return;
-      if (s.queue.length < 2) s.queue.push(dir);
-      render();
-    },
-    [render, showHowToPlay, showScoreboard, voiceGender]
-  );
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (
-        (e.key === " " || e.key === "Enter") &&
-        gs.current.status === "countdown" &&
-        !showHowToPlay &&
-        !showScoreboard
-      ) {
-        e.preventDefault();
-        skipCountdown();
-        return;
-      }
-      const dir = KEY_DIRS[e.key] ?? KEY_DIRS[e.key.toLowerCase()];
-      if (!dir) return;
-      e.preventDefault();
-      steer(dir);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [steer, skipCountdown, showHowToPlay, showScoreboard]);
-
   // ── Game loop ──
   const loseHeart = useCallback(() => {
     const s = gs.current;
@@ -628,13 +593,11 @@ export default function WordSnakeGame({
     s.queue = [];
     if (cfg.maxHearts !== 99 && s.hearts <= 0) {
       s.status = "over";
-      s.countdown = null;
       s.message = "아쉬워요! 다시 도전해볼까요?";
       saveCurrentRunToScoreboard();
       return;
     }
     s.status = "crashed";
-    s.countdown = null;
     s.message = "앗, 부딪혔어요! 길이 1/3만 줄어들고 계속 이어가요 💪";
     setTimeout(() => {
       const cur = gs.current;
@@ -651,13 +614,13 @@ export default function WordSnakeGame({
         poolRef.current,
         settingsRef.current.tileCount
       );
-      cur.status = "countdown";
-      cur.countdown = 3;
+      cur.status = "waiting";
       cur.queue = [];
       cur.message = `길이 ${keptLen}칸 남았어요! 계속 화이팅! 💪`;
+      triggerTargetHighlight();
       render();
     }, 950);
-  }, [render, saveCurrentRunToScoreboard]);
+  }, [render, saveCurrentRunToScoreboard, triggerTargetHighlight]);
 
   const tick = useCallback(() => {
     if (showHowToPlay || showScoreboard) return;
@@ -723,17 +686,18 @@ export default function WordSnakeGame({
           key: Date.now(),
         };
         s.target = pickTarget(poolRef.current, tile.word.id);
+        targetMissCountRef.current = 0;
         s.tiles = spawnTiles(
           s.target,
           s.snake,
           poolRef.current,
           cfg.tileCount
         );
-        // Pause between rounds with the new Korean word popup + 3-2-1 countdown,
-        // and play speech cleanly ONLY when the new Korean target is presented
-        s.status = "countdown";
-        s.countdown = 3;
+        // Safe Pause + Move-to-Resume: freeze snake cleanly with zero penalty
+        // while showing the next target meaning & word pills right away
+        s.status = "waiting";
         s.queue = [];
+        triggerTargetHighlight();
         const nextTargetWord = s.target.word || s.target.english;
         if (cfg.soundEnabled) {
           speakText(nextTargetWord, { gender: voiceGender, rate: 0.85 });
@@ -741,6 +705,10 @@ export default function WordSnakeGame({
       } else {
         // Wrong word: encourage gently, zero life or body length lost
         s.streak = 0;
+        targetMissCountRef.current += 1;
+        if (targetMissCountRef.current >= 2) {
+          addReviewWordId(s.target.id);
+        }
         s.message = `괜찮아요! "${tile.word.word || tile.word.english}" = ${
           tile.word.meaning || tile.word.korean
         } 이에요. 다시 찾아봐요! 💡`;
@@ -771,25 +739,74 @@ export default function WordSnakeGame({
       }, 750);
     }
     render();
-  }, [loseHeart, render, showHowToPlay, showScoreboard, voiceGender]);
+  }, [
+    loseHeart,
+    render,
+    showHowToPlay,
+    showScoreboard,
+    triggerTargetHighlight,
+    voiceGender,
+  ]);
 
-  // 3-2-1 countdown timer between rounds
-  useEffect(() => {
-    if (g.status !== "countdown" || showHowToPlay || showScoreboard) return;
-    const id = setInterval(() => {
+  // ── Controls ──
+  const steer = useCallback(
+    (dir: Pos) => {
+      if (showHowToPlay || showScoreboard) return;
       const s = gs.current;
-      if (s.status !== "countdown") return;
-      if ((s.countdown ?? 1) > 1) {
-        s.countdown = (s.countdown ?? 2) - 1;
+      if (s.status === "ready") {
+        s.status = "waiting";
+        s.queue = [];
+        s.message = "뜻에 맞는 정답 영어 단어를 찾아요!";
+        triggerTargetHighlight();
+        if (settingsRef.current.soundEnabled) {
+          speakText(s.target.word || s.target.english, {
+            gender: voiceGender,
+            rate: 0.85,
+          });
+        }
         render();
-      } else {
-        s.countdown = null;
-        s.status = "playing";
-        render();
+        return;
       }
-    }, 800);
-    return () => clearInterval(id);
-  }, [g.status, showHowToPlay, showScoreboard, render]);
+      // Safe Pause + Move-to-Resume: move immediately on any valid direction,
+      // and strictly ignore a 180° reverse into the snake's own neck segment
+      if (s.status === "waiting") {
+        if (isReverseIntoNeck(s.snake, s.dir, dir)) return;
+        s.dir = dir;
+        s.queue = [];
+        s.status = "playing";
+        tick();
+        return;
+      }
+      if (s.status !== "playing") return;
+      if (s.queue.length === 0) {
+        if (same(s.dir, dir) || isReverseIntoNeck(s.snake, s.dir, dir)) return;
+      } else {
+        const last = s.queue[s.queue.length - 1];
+        if (same(last, dir) || isOpposite(last, dir)) return;
+      }
+      if (s.queue.length < 2) s.queue.push(dir);
+      render();
+    },
+    [
+      render,
+      showHowToPlay,
+      showScoreboard,
+      tick,
+      triggerTargetHighlight,
+      voiceGender,
+    ]
+  );
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const dir = KEY_DIRS[e.key] ?? KEY_DIRS[e.key.toLowerCase()];
+      if (!dir) return;
+      e.preventDefault();
+      steer(dir);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [steer]);
 
   useEffect(() => {
     if (g.status !== "playing" || showHowToPlay || showScoreboard) return;
@@ -804,10 +821,11 @@ export default function WordSnakeGame({
     savedThisRunRef.current = false;
     const s = gs.current;
     if (s.status === "ready") {
-      s.status = "countdown";
-      s.countdown = 3;
+      s.status = "waiting";
       s.queue = [];
-      s.message = "목표 한국어 뜻을 확인하고 영어 단어를 찾아요! 🐛";
+      targetMissCountRef.current = 0;
+      s.message = "목표 한국어 뜻을 확인하고 영어 단어를 찾아요!";
+      triggerTargetHighlight();
       if (settingsRef.current.soundEnabled) {
         speakText(s.target.word || s.target.english, {
           gender: voiceGender,
@@ -829,10 +847,11 @@ export default function WordSnakeGame({
       settingsRef.current,
       gs.current.best
     );
-    gs.current.status = "countdown";
-    gs.current.countdown = 3;
+    gs.current.status = "waiting";
     gs.current.queue = [];
-    gs.current.message = "다시 도전! 목표 한국어 뜻을 확인해요! 🐛";
+    targetMissCountRef.current = 0;
+    gs.current.message = "다시 도전! 목표 한국어 뜻을 확인해요!";
+    triggerTargetHighlight();
     if (settingsRef.current.soundEnabled) {
       speakText(gs.current.target.word || gs.current.target.english, {
         gender: voiceGender,
@@ -1101,14 +1120,21 @@ export default function WordSnakeGame({
             isFullscreen ? "py-2 sm:py-2.5" : "py-3"
           } flex flex-wrap items-center justify-between gap-2.5`}
         >
-          {/* Left: Target Korean Word + Listen Button */}
-          <div className="flex items-center gap-2.5 flex-wrap">
+          {/* Left: Target Korean Word + Listen Button (no misleading target icons) */}
+          <div
+            className={`flex items-center gap-2.5 flex-wrap rounded-2xl transition-all duration-300 ${
+              targetPulse
+                ? "bg-amber-100/90 ring-4 ring-amber-300/80 px-3 py-1 -my-1 motion-safe:animate-pulse"
+                : g.status === "waiting"
+                ? "bg-amber-50/70 ring-2 ring-amber-200/80 px-2.5 py-0.5 -my-0.5"
+                : ""
+            }`}
+          >
             <span
               className={`px-3 py-1 rounded-2xl ${theme.targetBadge} text-white text-xs sm:text-sm whitespace-nowrap shadow-xs`}
             >
-              {tGrade(grade, "🎯 목표 뜻", "🎯 Target 뜻", "🎯 Target")}
+              {tGrade(grade, "목표 뜻", "Target 뜻", "Target")}
             </span>
-            <span className="text-2xl sm:text-3xl">{g.target.emoji}</span>
             <span
               key={g.target.id}
               className={`text-3xl sm:text-4xl font-bold ${theme.accentText} font-korean leading-none animate-bounce-in`}
@@ -1201,22 +1227,6 @@ export default function WordSnakeGame({
             <button
               type="button"
               onClick={() => {
-                setShowHowToPlay(false);
-                setShowScoreboard((v) => !v);
-              }}
-              className={`h-9 px-3 rounded-xl border text-xs sm:text-sm flex items-center gap-1 whitespace-nowrap cursor-pointer ${
-                showScoreboard
-                  ? "bg-amber-400 text-amber-950 border-amber-500 shadow-2xs"
-                  : "bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300"
-              }`}
-              title="내 기기 최고 점수 기록장 보기"
-            >
-              <Trophy size={15} />
-              <span>{tGrade(grade, "기록장", "Scores · 기록", "Scores")}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
                 setShowScoreboard(false);
                 setShowHowToPlay((v) => !v);
               }}
@@ -1256,7 +1266,7 @@ export default function WordSnakeGame({
             style={
               isFullscreen
                 ? {
-                    maxWidth: `min(1260px, calc((100dvh - 118px) * ${COLS} / ${ROWS}))`,
+                    maxWidth: `min(1260px, calc((100dvh - 162px) * ${COLS} / ${ROWS}))`,
                   }
                 : undefined
             }
@@ -1386,95 +1396,6 @@ export default function WordSnakeGame({
                   );
                 })}
             </div>
-
-            {/* BETWEEN-ROUND KOREAN TARGET WORD POPUP & 3-2-1 COUNTDOWN */}
-            {g.status === "countdown" && !showHowToPlay && !showScoreboard && (
-              <div className="absolute inset-0 z-30 rounded-3xl bg-slate-900/12 flex items-center justify-center p-4 pointer-events-none">
-                <div
-                  key={`target-popup-${g.target.id}-${g.eaten}`}
-                  className={`pointer-events-auto w-full max-w-xs sm:max-w-sm rounded-3xl bg-white/95 backdrop-blur-md border-2 ${theme.arenaBorder} shadow-[0_14px_34px_-10px_rgba(15,23,42,0.3)] px-5 py-4 text-center space-y-2.5 animate-bounce-in`}
-                >
-                  <div className="flex items-center justify-center gap-1.5">
-                    <span
-                      className={`px-3 py-1 rounded-full ${theme.targetBadge} text-white text-xs sm:text-sm shadow-2xs`}
-                    >
-                      🎯{" "}
-                      {tGrade(
-                        grade,
-                        g.eaten === 0 ? "첫 번째 목표 단어!" : "다음 목표 단어!",
-                        g.eaten === 0 ? "First Target · 첫 단어" : "Next Word · 다음 단어",
-                        g.eaten === 0 ? "First Target Word" : "Next Target Word"
-                      )}
-                    </span>
-                  </div>
-
-                  {/* Korean Meaning & Emoji */}
-                  <div className="py-1 flex items-center justify-center gap-2.5 flex-wrap">
-                    <span className="text-3xl sm:text-4xl">{g.target.emoji}</span>
-                    <span
-                      className="text-2xl sm:text-4xl font-bold text-slate-900 tracking-tight font-korean"
-                      style={{ fontFamily: "'Poor Story', sans-serif" }}
-                    >
-                      {g.target.meaning || g.target.korean}
-                    </span>
-                  </div>
-
-                  {/* 3 - 2 - 1 Animated Countdown Badge */}
-                  <div className="flex flex-col items-center gap-1.5">
-                    <div
-                      key={`cd-${g.countdown}`}
-                      className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-gradient-to-br ${theme.primaryBtn} text-white text-2xl sm:text-3xl flex items-center justify-center shadow-md animate-bounce-in`}
-                    >
-                      {g.countdown ?? 1}
-                    </div>
-                    <p className="text-xs text-slate-500">
-                      {tGrade(
-                        grade,
-                        "영어 단어를 찾고 방향키로 미리 조준해 보세요!",
-                        "Spot the English word & aim your direction!",
-                        "Spot the matching English word & aim your direction!"
-                      )}
-                    </p>
-                  </div>
-
-                  <div className="pt-0.5 flex items-center justify-center gap-2">
-                    {settings.soundEnabled && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          speakText(g.target.word || g.target.english, {
-                            gender: voiceGender,
-                            rate: 0.85,
-                          })
-                        }
-                        className="h-8 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Volume2 size={14} />
-                        <span>
-                          {tGrade(grade, "발음 듣기", "Listen", "Listen")}
-                        </span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={skipCountdown}
-                      className="h-8 px-3.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-xs inline-flex items-center gap-1 cursor-pointer"
-                      title="스페이스바 또는 엔터키로 바로 출발"
-                    >
-                      <span>⚡</span>
-                      <span>
-                        {tGrade(
-                          grade,
-                          "바로 출발!",
-                          "Go Now! · 바로 출발",
-                          "Go Now!"
-                        )}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
 
             {/* HOW TO PLAY OVERLAY */}
             {showHowToPlay && (
@@ -1972,6 +1893,30 @@ export default function WordSnakeGame({
               방향키 / WASD
             </p>
           </div>
+        </div>
+
+        {/* Dedicated Bottom Status Strip (Outside Grid — Zero Board Overlap) */}
+        <div
+          className={`border-t px-4 py-2 min-h-[44px] flex items-center justify-center text-center transition-colors ${
+            g.status === "waiting" && !showHowToPlay && !showScoreboard
+              ? "bg-amber-50/95 border-amber-200"
+              : "bg-white/90 border-slate-100"
+          }`}
+        >
+          {g.status === "waiting" && !showHowToPlay && !showScoreboard ? (
+            <div className="inline-flex items-center justify-center gap-2 flex-wrap">
+              <span className="px-2.5 py-0.5 rounded-full bg-amber-200/80 text-amber-950 text-xs font-jua-readable whitespace-nowrap">
+                잠시 멈춤
+              </span>
+              <span className="text-sm sm:text-[15px] font-jua-readable text-amber-950 break-keep">
+                새 단어를 확인하고 방향키를 눌러 출발!
+              </span>
+            </div>
+          ) : (
+            <span className="text-xs sm:text-sm font-jua-readable text-slate-600 break-keep">
+              {g.message}
+            </span>
+          )}
         </div>
       </div>
     </div>

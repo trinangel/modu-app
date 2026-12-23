@@ -20,11 +20,14 @@ import {
   SentencePattern,
   SentenceSlotOption,
   GRADE3_PUBLISHERS,
-  GRADE3_PUBLISHER_MAP,
+  GRADE5_PUBLISHERS,
+  ALL_PUBLISHER_MAP,
+  getPublishersForGrade,
   PublisherId,
   TextbookLessonMatch,
   vocabularyData,
 } from "@/lib/data";
+import { formatPublisherLabel } from "@/lib/textbookSelection";
 import {
   findTextbookLesson,
   getLessonSentences,
@@ -41,22 +44,51 @@ import {
   type Grade4TextbookLesson,
 } from "@/data/grade4Textbooks";
 import {
+  findGrade5Lesson,
+  getGrade5LessonSentences,
+  getGrade5PublisherLessons,
+  GRADE5_TEXTBOOK_LESSONS,
+  GRADE5_GRAMMAR_CATEGORIES,
+  type Grade5GrammarCategory,
+  type Grade5TextbookLesson,
+} from "@/data/grade5Textbooks";
+import {
+  findGrade6Lesson,
+  getGrade6LessonSentences,
+  getGrade6PublisherLessons,
+  getGrade6LessonSupportWords,
+  GRADE6_TEXTBOOK_LESSONS,
+  GRADE6_GRAMMAR_CATEGORIES,
+  type Grade6GrammarCategory,
+  type Grade6TextbookLesson,
+} from "@/data/grade6Textbooks";
+import { GRADE6_SUPPORT_WORD_META } from "@/data/grade6Vocab";
+import {
   cleanKoreanDisplay,
   formatTeacherTipLines,
   getSentenceTypeBadge,
   getSubPatternsForCard,
   getSubPatternsForGrade4GrammarLesson,
+  getSubPatternsForGrade5GrammarLesson,
+  getSubPatternsForGrade6GrammarLesson,
   translateTextbookExpression,
   type SubPatternPractice,
 } from "@/lib/sentencePracticeUi";
 import { getGradeUiCopy, tGrade } from "@/utils/gradeLanguage";
+import QuickTipCard from "@/components/QuickTipCard";
+import { getQuickTipsForLesson } from "@/data/lessonQuickTips";
 
+const UNIFIED_PUBLISHER_STORAGE_KEY = "modu-textbook-publisher";
+const UNIFIED_LESSON_STORAGE_PREFIX = "modu-textbook-lesson-g";
 const PUBLISHER_STORAGE_KEY = "modu-sentence-publisher";
 
 interface Props {
   grade: Grade;
   setView: (v: ViewId) => void;
   voiceGender?: VoiceGender;
+  selectedPublisher?: PublisherId | "all";
+  onOpenTextbookPicker?: () => void;
+  onSelectPublisher?: (pub: PublisherId | "all") => void;
 }
 
 interface SentenceTheme {
@@ -114,7 +146,7 @@ const GRADE_SENTENCE_THEMES: Record<Grade, SentenceTheme> = {
 };
 
 const VALID_PUBLISHER_IDS = new Set<PublisherId>(
-  GRADE3_PUBLISHERS.map((p) => p.id)
+  GRADE5_PUBLISHERS.map((p) => p.id)
 );
 
 // ── Vocabulary Lookup for Slot Chip Korean & Emoji ──────────────────────────
@@ -192,7 +224,12 @@ function groupTextbookVariants(
   return [...groups.values()];
 }
 
-export default function SentencesModule({ grade }: Props) {
+export default function SentencesModule({
+  grade,
+  selectedPublisher: selectedPublisherProp,
+  onOpenTextbookPicker,
+  onSelectPublisher,
+}: Props) {
   const ui = useMemo(() => getGradeUiCopy(grade), [grade]);
   const theme = GRADE_SENTENCE_THEMES[grade] ?? GRADE_SENTENCE_THEMES[3];
 
@@ -209,16 +246,22 @@ export default function SentencesModule({ grade }: Props) {
   const [sectionMode, setSectionMode] = useState<"patterns" | "grammar">(
     "patterns"
   );
-  const [selectedPublisher, setSelectedPublisher] = useState<
+  const [internalPublisher, setInternalPublisher] = useState<
     PublisherId | "all"
   >("all");
+  const selectedPublisher = selectedPublisherProp ?? internalPublisher;
   const [selectedLessonNo, setSelectedLessonNo] = useState<number | "all">(
     "all"
   );
   const [grammarCategory, setGrammarCategory] = useState<
-    Grade4GrammarCategory | "all"
+    Grade4GrammarCategory | Grade5GrammarCategory | Grade6GrammarCategory | "all"
   >("all");
   const [showTipPopover, setShowTipPopover] = useState<boolean>(false);
+  const [previewAllLessonTips, setPreviewAllLessonTips] =
+    useState<boolean>(false);
+  const [openLessonSupportWords, setOpenLessonSupportWords] = useState<
+    Record<string, boolean>
+  >({});
   const [openGrammarNotes, setOpenGrammarNotes] = useState<
     Record<string, boolean>
   >({});
@@ -240,31 +283,81 @@ export default function SentencesModule({ grade }: Props) {
   >({});
   const [activeSpeech, setActiveSpeech] = useState<string | null>(null);
 
-  // Hydrate saved textbook publisher preference cleanly after mount
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(PUBLISHER_STORAGE_KEY);
-      if (saved && VALID_PUBLISHER_IDS.has(saved as PublisherId)) {
-        setSelectedPublisher(saved as PublisherId);
-      }
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
+  const hasGrammarSection = grade === 4 || grade === 5 || grade === 6;
+  const activePublishers = useMemo(
+    () => (grade === 5 || grade === 6 ? GRADE5_PUBLISHERS : GRADE3_PUBLISHERS),
+    [grade]
+  );
 
-  // Reset grade-specific transient controls when switching grades (preserve persisted publisher)
+  // Hydrate unified textbook publisher & per-grade lesson preference cleanly after mount
   useEffect(() => {
     setSectionMode("patterns");
-    setSelectedLessonNo("all");
     setGrammarCategory("all");
     setShowTipPopover(false);
+    setPreviewAllLessonTips(false);
+    setOpenLessonSupportWords({});
     setOpenGrammarNotes({});
     setGrammarSlots({});
     setCollapsedLessons({});
     setOpenVariants({});
     setSelectedLessonByPattern({});
     setSelectedSlots({});
-  }, [grade]);
+
+    const validPubs = getPublishersForGrade(grade);
+    let savedPub: PublisherId | "all" = "all";
+    let savedLesson: number | "all" = "all";
+
+    if (selectedPublisherProp !== undefined) {
+      savedPub =
+        selectedPublisherProp !== "all" &&
+        validPubs.some((p) => p.id === selectedPublisherProp)
+          ? selectedPublisherProp
+          : "all";
+    } else {
+      try {
+        const rawPub =
+          localStorage.getItem(UNIFIED_PUBLISHER_STORAGE_KEY) ??
+          localStorage.getItem(PUBLISHER_STORAGE_KEY);
+        if (
+          rawPub &&
+          rawPub !== "all" &&
+          VALID_PUBLISHER_IDS.has(rawPub as PublisherId) &&
+          validPubs.some((p) => p.id === rawPub)
+        ) {
+          savedPub = rawPub as PublisherId;
+        }
+      } catch {
+        // ignore storage errors
+      }
+      setInternalPublisher(savedPub);
+    }
+
+    if (
+      savedPub !== "all" &&
+      (grade === 3 || grade === 4 || grade === 5 || grade === 6)
+    ) {
+      try {
+        const rawLesson = localStorage.getItem(
+          `${UNIFIED_LESSON_STORAGE_PREFIX}${grade}`
+        );
+        const parsed = rawLesson ? Number(rawLesson) : NaN;
+        const lessons =
+          grade === 6
+            ? getGrade6PublisherLessons(savedPub)
+            : grade === 5
+            ? getGrade5PublisherLessons(savedPub)
+            : grade === 4
+            ? getGrade4PublisherLessons(savedPub)
+            : getPublisherLessons(savedPub).filter((l) => l.lesson > 0);
+        if (Number.isFinite(parsed) && lessons.some((l) => l.lesson === parsed)) {
+          savedLesson = parsed;
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+    setSelectedLessonNo(savedLesson);
+  }, [grade, selectedPublisherProp]);
 
   // Reset per-lesson transient overrides when publisher/lesson filters change
   useEffect(() => {
@@ -273,9 +366,21 @@ export default function SentencesModule({ grade }: Props) {
     setSelectedSlots({});
   }, [selectedPublisher, selectedLessonNo]);
 
-  // Lesson list for the inline Lesson Chip Bar (Grades 3 & 4)
+  // Lesson list for the inline Lesson Chip Bar (Grades 3, 4, 5 & 6)
   const publisherLessons = useMemo(() => {
     if (selectedPublisher === "all") return [];
+    if (grade === 6) {
+      return getGrade6PublisherLessons(selectedPublisher).map((l) => ({
+        lesson: l.lesson,
+        title: l.title,
+      }));
+    }
+    if (grade === 5) {
+      return getGrade5PublisherLessons(selectedPublisher).map((l) => ({
+        lesson: l.lesson,
+        title: l.title,
+      }));
+    }
     if (grade === 4) {
       return getGrade4PublisherLessons(selectedPublisher).map((l) => ({
         lesson: l.lesson,
@@ -283,10 +388,12 @@ export default function SentencesModule({ grade }: Props) {
       }));
     }
     if (grade === 3) {
-      return getPublisherLessons(selectedPublisher).map((l) => ({
-        lesson: l.lesson,
-        title: l.title,
-      }));
+      return getPublisherLessons(selectedPublisher)
+        .filter((l) => l.lesson > 0)
+        .map((l) => ({
+          lesson: l.lesson,
+          title: l.title,
+        }));
     }
     return [];
   }, [grade, selectedPublisher]);
@@ -320,25 +427,56 @@ export default function SentencesModule({ grade }: Props) {
     });
   }, [gradePatterns]);
 
-  const filteredGrammarLessons = useMemo(() => {
-    return GRADE4_TEXTBOOK_LESSONS.filter((l) => {
+  const grammarSourceLessons = useMemo<
+    (Grade4TextbookLesson | Grade5TextbookLesson | Grade6TextbookLesson)[]
+  >(() => {
+    const base =
+      grade === 6
+        ? GRADE6_TEXTBOOK_LESSONS
+        : grade === 5
+        ? GRADE5_TEXTBOOK_LESSONS
+        : GRADE4_TEXTBOOK_LESSONS;
+    return base.filter((l) => {
       if (selectedPublisher !== "all" && l.publisherId !== selectedPublisher)
         return false;
       if (selectedLessonNo !== "all" && l.lesson !== selectedLessonNo)
         return false;
-      if (grammarCategory !== "all" && l.grammarCategory !== grammarCategory)
-        return false;
       return true;
     });
-  }, [selectedPublisher, selectedLessonNo, grammarCategory]);
+  }, [grade, selectedPublisher, selectedLessonNo]);
 
-  // Lookup matching Grade 4 SentencePattern + TextbookLessonMatch for each Grade 4 lesson
-  const grade4PatternByLessonKey = useMemo(() => {
+  const activeGrammarCategories = useMemo(
+    () =>
+      grade === 6
+        ? GRADE6_GRAMMAR_CATEGORIES
+        : grade === 5
+        ? GRADE5_GRAMMAR_CATEGORIES
+        : GRADE4_GRAMMAR_CATEGORIES,
+    [grade]
+  );
+
+  const grammarCategoryCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: grammarSourceLessons.length };
+    for (const l of grammarSourceLessons) {
+      counts[l.grammarCategory] = (counts[l.grammarCategory] ?? 0) + 1;
+    }
+    return counts;
+  }, [grammarSourceLessons]);
+
+  const filteredGrammarLessons = useMemo(() => {
+    if (grammarCategory === "all") return grammarSourceLessons;
+    return grammarSourceLessons.filter(
+      (l) => l.grammarCategory === grammarCategory
+    );
+  }, [grammarSourceLessons, grammarCategory]);
+
+  // Lookup matching Grade 4/5 SentencePattern + TextbookLessonMatch for each lesson
+  const linkedPatternByLessonKey = useMemo(() => {
     const map = new Map<
       string,
       { pattern: SentencePattern; match: TextbookLessonMatch }
     >();
-    if (grade !== 4) return map;
+    if (grade !== 4 && grade !== 5 && grade !== 6) return map;
     for (const p of gradePatterns) {
       for (const m of p.textbookMatches ?? []) {
         map.set(`${m.publisherId}-${m.lessonOrder}`, { pattern: p, match: m });
@@ -369,10 +507,33 @@ export default function SentencesModule({ grade }: Props) {
   const handleSelectGlobalPublisher = (pubId: PublisherId | "all") => {
     const nextPub =
       pubId !== "all" && selectedPublisher === pubId ? "all" : pubId;
-    setSelectedPublisher(nextPub);
+    if (onSelectPublisher) {
+      onSelectPublisher(nextPub);
+    } else {
+      setInternalPublisher(nextPub);
+    }
     setSelectedLessonNo("all");
+    setGrammarCategory("all");
+    setPreviewAllLessonTips(false);
     try {
+      localStorage.setItem(UNIFIED_PUBLISHER_STORAGE_KEY, nextPub);
       localStorage.setItem(PUBLISHER_STORAGE_KEY, nextPub);
+      localStorage.setItem(`${UNIFIED_LESSON_STORAGE_PREFIX}${grade}`, "all");
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handleSelectGlobalLesson = (lessonNo: number | "all") => {
+    const nextLesson =
+      lessonNo !== "all" && selectedLessonNo === lessonNo ? "all" : lessonNo;
+    setSelectedLessonNo(nextLesson);
+    setGrammarCategory("all");
+    try {
+      localStorage.setItem(
+        `${UNIFIED_LESSON_STORAGE_PREFIX}${grade}`,
+        String(nextLesson)
+      );
     } catch {
       // ignore storage errors
     }
@@ -557,6 +718,11 @@ export default function SentencesModule({ grade }: Props) {
     );
   };
 
+  const canShowLessonQuickTip =
+    selectedPublisher !== "all"
+      ? selectedLessonNo !== "all" || previewAllLessonTips
+      : previewAllLessonTips;
+
   const tipCopy = tGrade(
     grade,
     "빈칸 [ ___ ]에 단어 칩을 눌러 문장을 완성하고, 듣기 버튼으로 원어민 발음을 2~3번 따라 읽어보세요.",
@@ -570,10 +736,10 @@ export default function SentencesModule({ grade }: Props) {
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-            {grade === 4 ? (
+            {hasGrammarSection ? (
               <div
                 role="tablist"
-                aria-label="4학년 문장 패턴 / 문법 전환"
+                aria-label={`${grade}학년 문장 패턴 / 문법 전환`}
                 className="inline-flex items-center p-1 rounded-2xl bg-white/90 border border-amber-200/90 shadow-2xs"
               >
                 <button
@@ -588,7 +754,7 @@ export default function SentencesModule({ grade }: Props) {
                   }`}
                 >
                   <MessageCircle size={15} />
-                  <span>4학년 문장 패턴 ({gradePatterns.length})</span>
+                  <span>{grade}학년 문장 패턴 ({gradePatterns.length})</span>
                 </button>
                 <button
                   type="button"
@@ -602,7 +768,15 @@ export default function SentencesModule({ grade }: Props) {
                   }`}
                 >
                   <GraduationCap size={15} />
-                  <span>4학년 문법 정리 ({GRADE4_TEXTBOOK_LESSONS.length})</span>
+                  <span>
+                    {grade}학년 문법 정리 (
+                    {grade === 6
+                      ? GRADE6_TEXTBOOK_LESSONS.length
+                      : grade === 5
+                      ? GRADE5_TEXTBOOK_LESSONS.length
+                      : GRADE4_TEXTBOOK_LESSONS.length}
+                    )
+                  </span>
                 </button>
               </div>
             ) : (
@@ -638,7 +812,7 @@ export default function SentencesModule({ grade }: Props) {
           </div>
 
           <div className="text-xs font-semibold text-slate-500 ml-auto">
-            {grade === 4 && sectionMode === "grammar"
+            {hasGrammarSection && sectionMode === "grammar"
               ? `${filteredGrammarLessons.length}개 단원`
               : selectedPublisher !== "all" && hasTextbookMapping
               ? `${lessonGroups.length}개 단원`
@@ -664,38 +838,48 @@ export default function SentencesModule({ grade }: Props) {
       {/* ── 2. Unified Single-Row Filter Strip (Grades 3 & 4) ────────── */}
       {hasTextbookMapping && (
         <div className="bg-white/85 backdrop-blur-xs rounded-2xl border border-slate-200/80 px-3 sm:px-4 py-2.5 space-y-2 shadow-2xs">
-          {/* Publisher Selector Row */}
-          <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap no-scrollbar">
-            <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-500 pr-1.5 shrink-0">
-              <BookOpen size={14} className="text-slate-400" />
+          {/* Compact Textbook Note & Header-Synced Switcher */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-bold text-slate-700">
+              <BookOpen size={14} className="text-slate-500 shrink-0" />
               <span>{grade}학년 교과서</span>
-            </span>
-            <button
-              type="button"
-              onClick={() => handleSelectGlobalPublisher("all")}
-              className={`h-8 px-3 rounded-xl border text-xs font-bold cursor-pointer transition-all shrink-0 ${
-                selectedPublisher === "all"
-                  ? "bg-slate-800 text-white border-slate-900 shadow-2xs"
-                  : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
-              }`}
-            >
-              전체
-            </button>
-            {GRADE3_PUBLISHERS.map((pub) => {
-              const isSelected = selectedPublisher === pub.id;
-              return (
+              <span
+                className={`px-2.5 py-0.5 rounded-lg border text-xs font-bold ${
+                  selectedPublisher !== "all"
+                    ? ALL_PUBLISHER_MAP[selectedPublisher].activeClass
+                    : "bg-slate-100 text-slate-700 border-slate-200"
+                }`}
+              >
+                {formatPublisherLabel(grade, selectedPublisher)}
+              </span>
+              {selectedPublisher === "all" && (
+                <span className="text-[11px] font-normal text-slate-400">
+                  {activePublishers.length}종 통합 · 내 교과서를 고르면 단원별로 열려요
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {selectedPublisher !== "all" && (
                 <button
-                  key={pub.id}
                   type="button"
-                  onClick={() => handleSelectGlobalPublisher(pub.id)}
-                  className={`h-8 px-3 rounded-xl border text-xs font-bold cursor-pointer transition-all shrink-0 ${
-                    isSelected ? pub.activeClass : pub.badgeClass
-                  }`}
+                  onClick={() => handleSelectGlobalPublisher("all")}
+                  className="h-7 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-slate-600 cursor-pointer transition-colors"
                 >
-                  {pub.shortKo}
+                  전체 보기
                 </button>
-              );
-            })}
+              )}
+              {onOpenTextbookPicker && (
+                <button
+                  type="button"
+                  onClick={onOpenTextbookPicker}
+                  className="h-7 px-2.5 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-xs font-bold text-amber-900 inline-flex items-center gap-1 cursor-pointer transition-colors"
+                >
+                  <span>교과서 변경</span>
+                  <ChevronDown size={13} />
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Inline Lesson Chip Bar (when a specific publisher is selected) */}
@@ -703,7 +887,7 @@ export default function SentencesModule({ grade }: Props) {
             <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap no-scrollbar pt-1.5 border-t border-slate-100">
               <button
                 type="button"
-                onClick={() => setSelectedLessonNo("all")}
+                onClick={() => handleSelectGlobalLesson("all")}
                 className={`h-7 px-2.5 rounded-lg border text-xs font-bold cursor-pointer shrink-0 transition-colors ${
                   selectedLessonNo === "all"
                     ? "bg-slate-700 text-white border-slate-800"
@@ -719,14 +903,10 @@ export default function SentencesModule({ grade }: Props) {
                     key={l.lesson}
                     type="button"
                     title={`L${l.lesson} ${l.title}`}
-                    onClick={() =>
-                      setSelectedLessonNo((prev) =>
-                        prev === l.lesson ? "all" : l.lesson
-                      )
-                    }
+                    onClick={() => handleSelectGlobalLesson(l.lesson)}
                     className={`h-7 px-2.5 rounded-lg border text-xs font-bold cursor-pointer shrink-0 transition-colors ${
                       isSel
-                        ? GRADE3_PUBLISHER_MAP[selectedPublisher].activeClass
+                        ? ALL_PUBLISHER_MAP[selectedPublisher].activeClass
                         : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
                     }`}
                   >
@@ -735,11 +915,25 @@ export default function SentencesModule({ grade }: Props) {
                   </button>
                 );
               })}
+              {selectedLessonNo === "all" && (
+                <button
+                  type="button"
+                  onClick={() => setPreviewAllLessonTips((prev) => !prev)}
+                  aria-pressed={previewAllLessonTips}
+                  className={`h-7 px-2.5 rounded-lg border text-xs font-bold cursor-pointer shrink-0 transition-colors ml-auto ${
+                    previewAllLessonTips
+                      ? "bg-amber-100 text-amber-950 border-amber-300"
+                      : "bg-amber-50/70 text-amber-900 border-amber-200/80 hover:bg-amber-100/70"
+                  }`}
+                >
+                  💡 전체 단원 꿀팁 미리보기
+                </button>
+              )}
             </div>
           )}
 
-          {/* Single Horizontally Scrollable Grammar Category Row (Grade 4 Grammar only) */}
-          {grade === 4 && sectionMode === "grammar" && (
+          {/* Single Horizontally Scrollable Grammar Category Row (Grades 4 & 5 Grammar only, scoped counts) */}
+          {hasGrammarSection && sectionMode === "grammar" && (
             <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap no-scrollbar pt-1.5 border-t border-slate-100">
               <button
                 type="button"
@@ -750,9 +944,11 @@ export default function SentencesModule({ grade }: Props) {
                     : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
                 }`}
               >
-                전체 문법 (12)
+                전체 문법 ({grammarCategoryCounts.all ?? 0})
               </button>
-              {GRADE4_GRAMMAR_CATEGORIES.map((gc) => {
+              {activeGrammarCategories.map((gc) => {
+                const count = grammarCategoryCounts[gc.id] ?? 0;
+                if (count === 0 && selectedPublisher !== "all") return null;
                 const isSel = grammarCategory === gc.id;
                 return (
                   <button
@@ -771,35 +967,89 @@ export default function SentencesModule({ grade }: Props) {
                   >
                     <span>{gc.emoji}</span>
                     <span>{gc.labelKo}</span>
+                    <span
+                      className={`text-[10px] px-1.5 rounded-full ${
+                        isSel
+                          ? "bg-white/25 text-white"
+                          : "bg-slate-100 text-slate-500"
+                      }`}
+                    >
+                      {count}
+                    </span>
                   </button>
                 );
               })}
+              {selectedPublisher === "all" && (
+                <button
+                  type="button"
+                  onClick={() => setPreviewAllLessonTips((prev) => !prev)}
+                  aria-pressed={previewAllLessonTips}
+                  className={`h-7 px-2.5 rounded-lg border text-xs font-bold cursor-pointer shrink-0 transition-colors ml-auto ${
+                    previewAllLessonTips
+                      ? "bg-amber-100 text-amber-950 border-amber-300"
+                      : "bg-amber-50/70 text-amber-900 border-amber-200/80 hover:bg-amber-100/70"
+                  }`}
+                >
+                  💡 전체 단원 꿀팁 미리보기
+                </button>
+              )}
             </div>
           )}
         </div>
       )}
 
-      {/* ── 3A. Grade 4 Grammar Tab (Grouped Per Lesson, Every Sentence Type Visible) ── */}
-      {grade === 4 && sectionMode === "grammar" && (
+      {/* ── 3A. Grade 4 & 5 Grammar Tab (Grouped Per Lesson, Every Sentence Type Visible) ── */}
+      {hasGrammarSection && sectionMode === "grammar" && (
         <div className="space-y-5">
-          {filteredGrammarLessons.map((gl: Grade4TextbookLesson) => {
+          {filteredGrammarLessons.map((gl) => {
             const lessonKey = `${gl.publisherId}-L${gl.lesson}`;
-            const pub = GRADE3_PUBLISHER_MAP[gl.publisherId];
-            const gCat = GRADE4_GRAMMAR_CATEGORIES.find(
+            const pub = ALL_PUBLISHER_MAP[gl.publisherId];
+            const gCat = activeGrammarCategories.find(
               (c) => c.id === gl.grammarCategory
             );
-            const linked = grade4PatternByLessonKey.get(
+            const linked = linkedPatternByLessonKey.get(
               `${gl.publisherId}-${gl.lesson}`
             );
-            const gSubPatterns = getSubPatternsForGrade4GrammarLesson(
-              gl,
-              linked?.pattern.id,
-              linked?.match,
-              VOCAB_LOOKUP
-            );
-            const sentences = getGrade4LessonSentences(gl);
+            const gSubPatterns =
+              grade === 6
+                ? getSubPatternsForGrade6GrammarLesson(
+                    gl as Grade6TextbookLesson,
+                    linked?.pattern.id,
+                    linked?.match,
+                    VOCAB_LOOKUP
+                  )
+                : grade === 5
+                ? getSubPatternsForGrade5GrammarLesson(
+                    gl as Grade5TextbookLesson,
+                    linked?.pattern.id,
+                    linked?.match,
+                    VOCAB_LOOKUP
+                  )
+                : getSubPatternsForGrade4GrammarLesson(
+                    gl as Grade4TextbookLesson,
+                    linked?.pattern.id,
+                    linked?.match,
+                    VOCAB_LOOKUP
+                  );
+            const sentences =
+              grade === 6
+                ? getGrade6LessonSentences(gl as Grade6TextbookLesson)
+                : grade === 5
+                ? getGrade5LessonSentences(gl as Grade5TextbookLesson)
+                : getGrade4LessonSentences(gl as Grade4TextbookLesson);
             const fallbackHeroSentence = sentences[0] ?? gl.title;
-            const isCollapsed = Boolean(collapsedLessons[`g4g::${lessonKey}`]);
+            const collapseKey = `g${grade}g::${lessonKey}`;
+            const isCollapsed = Boolean(collapsedLessons[collapseKey]);
+            const specialNote = (gl as Grade5TextbookLesson).specialNote;
+            const g6SupportWords =
+              grade === 6
+                ? getGrade6LessonSupportWords(gl as Grade6TextbookLesson)
+                : [];
+            const supportToggleKey = `g${grade}g-sw::${lessonKey}`;
+            const isSupportOpen = Boolean(openLessonSupportWords[supportToggleKey]);
+            const lessonQuickTips = canShowLessonQuickTip
+              ? getQuickTipsForLesson(grade, gl.publisherId, gl.lesson)
+              : [];
 
             return (
               <section
@@ -813,7 +1063,7 @@ export default function SentencesModule({ grade }: Props) {
                   onClick={() =>
                     setCollapsedLessons((prev) => ({
                       ...prev,
-                      [`g4g::${lessonKey}`]: !isCollapsed,
+                      [collapseKey]: !isCollapsed,
                     }))
                   }
                   onKeyDown={(e) => {
@@ -821,7 +1071,7 @@ export default function SentencesModule({ grade }: Props) {
                       e.preventDefault();
                       setCollapsedLessons((prev) => ({
                         ...prev,
-                        [`g4g::${lessonKey}`]: !isCollapsed,
+                        [collapseKey]: !isCollapsed,
                       }));
                     }
                   }}
@@ -872,6 +1122,12 @@ export default function SentencesModule({ grade }: Props) {
 
                 {!isCollapsed && (
                   <div className="space-y-3">
+                    {lessonQuickTips.length > 0 && (
+                      <QuickTipCard
+                        tips={lessonQuickTips}
+                        scopeKey={`g${grade}g-${lessonKey}-${selectedLessonNo}`}
+                      />
+                    )}
                     {/* Separate Interactive Cards for Every Sentence Type */}
                     {gSubPatterns.length > 0 ? (
                       <div className="space-y-2.5">
@@ -933,6 +1189,12 @@ export default function SentencesModule({ grade }: Props) {
                           </span>
                           <span>{gl.grammarKo}</span>
                         </div>
+                        {specialNote && (
+                          <div className="text-xs text-teal-800 font-semibold pt-0.5">
+                            <span className="font-bold mr-1">🌏 문화·역사:</span>
+                            <span>{specialNote}</span>
+                          </div>
+                        )}
                       </div>
 
                       {sentences.length > 0 && (
@@ -1014,6 +1276,71 @@ export default function SentencesModule({ grade }: Props) {
                           );
                         })}
                       </div>
+
+                      {g6SupportWords.length > 0 && (
+                        <div className="pt-2 border-t border-slate-100 space-y-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setOpenLessonSupportWords((prev) => ({
+                                ...prev,
+                                [supportToggleKey]: !isSupportOpen,
+                              }))
+                            }
+                            aria-expanded={isSupportOpen}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50/70 hover:bg-sky-100/70 px-3 py-1.5 text-xs font-bold text-sky-900 cursor-pointer transition-colors"
+                          >
+                            <Volume2 size={13} className="text-sky-600" />
+                            <span>
+                              추가 핵심 단어 (클릭해서 듣기) · {g6SupportWords.length}개
+                            </span>
+                            {isSupportOpen ? (
+                              <ChevronUp size={13} />
+                            ) : (
+                              <ChevronDown size={13} />
+                            )}
+                          </button>
+                          {isSupportOpen && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {g6SupportWords.map((sw) => {
+                                const swId = `g6gsw-${lessonKey}-${sw}`;
+                                const meta = GRADE6_SUPPORT_WORD_META[sw.toLowerCase()];
+                                return (
+                                  <button
+                                    key={sw}
+                                    type="button"
+                                    title={meta ? `${sw} — ${meta.korean}` : sw}
+                                    onClick={() => speakWord(sw, swId)}
+                                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                                      activeSpeech === swId
+                                        ? "bg-sky-600 text-white border-sky-700"
+                                        : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-sky-50"
+                                    }`}
+                                  >
+                                    <span
+                                      className="font-english"
+                                      style={{ fontFamily: "'Fredoka', sans-serif" }}
+                                    >
+                                      {sw}
+                                    </span>
+                                    {meta && (
+                                      <span
+                                        className={`text-[11px] font-normal ${
+                                          activeSpeech === swId
+                                            ? "text-sky-100"
+                                            : "text-slate-500"
+                                        }`}
+                                      >
+                                        {meta.korean}
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
@@ -1023,47 +1350,79 @@ export default function SentencesModule({ grade }: Props) {
         </div>
       )}
 
-      {/* ── 3B-1. Publisher Selected: Global Per-Lesson Grouped View (G3 & G4, all 8 publishers) ── */}
-      {(grade !== 4 || sectionMode === "patterns") &&
+      {/* ── 3B-1. Publisher Selected: Global Per-Lesson Grouped View (G3, G4 & G5) ── */}
+      {(!hasGrammarSection || sectionMode === "patterns") &&
         selectedPublisher !== "all" &&
         hasTextbookMapping && (
           <div className="space-y-5">
             {lessonGroups.map(({ groupKey, pattern: p, match }) => {
-              const pub = GRADE3_PUBLISHER_MAP[match.publisherId];
+              const pub = ALL_PUBLISHER_MAP[match.publisherId];
               const subPatterns = getSubPatternsForCard(p, match, VOCAB_LOOKUP);
+              const activeLessonG6: Grade6TextbookLesson | null =
+                p.grade === 6
+                  ? findGrade6Lesson(match.publisherId, match.lessonOrder)
+                  : null;
+              const activeLessonG5: Grade5TextbookLesson | null =
+                p.grade === 5
+                  ? findGrade5Lesson(match.publisherId, match.lessonOrder)
+                  : null;
               const activeLessonG4: Grade4TextbookLesson | null =
                 p.grade === 4
                   ? findGrade4Lesson(match.publisherId, match.lessonOrder)
                   : null;
               const activeLessonG3: TextbookLesson | null =
-                p.grade !== 4
+                p.grade === 3
                   ? findTextbookLesson(match.publisherId, match.lessonOrder)
                   : null;
-              const activeLesson = activeLessonG4 ?? activeLessonG3;
-              const sentences = activeLessonG4
+              const activeLesson =
+                activeLessonG6 ??
+                activeLessonG5 ??
+                activeLessonG4 ??
+                activeLessonG3;
+              const sentences = activeLessonG6
+                ? getGrade6LessonSentences(activeLessonG6)
+                : activeLessonG5
+                ? getGrade5LessonSentences(activeLessonG5)
+                : activeLessonG4
                 ? getGrade4LessonSentences(activeLessonG4)
                 : activeLessonG3
                 ? getLessonSentences(activeLessonG3)
                 : [];
+              const g6SupportWords = activeLessonG6
+                ? getGrade6LessonSupportWords(activeLessonG6)
+                : [];
+              const supportToggleKey = `sp-sw::${groupKey}`;
+              const isSupportOpen = Boolean(openLessonSupportWords[supportToggleKey]);
               const exampleItems = sentences.map((s) => ({
                 english: s,
                 korean: translateTextbookExpression(s),
               }));
-              const activeGrammar =
-                p.grade === 4
-                  ? match.grammarFocus ?? p.grammarFocus
-                  : undefined;
-              const activeGrammarKo =
-                p.grade === 4
-                  ? match.grammarFocusKo ?? p.grammarFocusKo
-                  : undefined;
-              const activePhonics =
-                p.grade === 4
-                  ? match.phonicsFocus ?? activeLessonG4?.phonics
+              const activeGrammar = hasGrammarSection
+                ? match.grammarFocus ?? p.grammarFocus
+                : undefined;
+              const activeGrammarKo = hasGrammarSection
+                ? match.grammarFocusKo ?? p.grammarFocusKo
+                : undefined;
+              const activePhonics = hasGrammarSection
+                ? match.phonicsFocus ??
+                  activeLessonG6?.phonics ??
+                  activeLessonG5?.phonics ??
+                  activeLessonG4?.phonics
+                : undefined;
+              const activeSpecialNote =
+                p.grade === 5
+                  ? match.specialNote ?? activeLessonG5?.specialNote
                   : undefined;
               const isGrammarNoteOpen = openGrammarNotes[groupKey] ?? false;
               const tipLines = formatTeacherTipLines(p.teacherTip);
               const isCollapsed = Boolean(collapsedLessons[groupKey]);
+              const lessonQuickTips = canShowLessonQuickTip
+                ? getQuickTipsForLesson(
+                    p.grade,
+                    match.publisherId,
+                    match.lessonOrder
+                  )
+                : [];
 
               return (
                 <section
@@ -1124,6 +1483,12 @@ export default function SentencesModule({ grade }: Props) {
 
                   {!isCollapsed && (
                     <div className="space-y-3">
+                      {lessonQuickTips.length > 0 && (
+                        <QuickTipCard
+                          tips={lessonQuickTips}
+                          scopeKey={`sp-${groupKey}-${selectedLessonNo}`}
+                        />
+                      )}
                       {/* Every distinct sentence type rendered as its own separate card */}
                       <div className="space-y-2.5">
                         {subPatterns.map((sub, si) =>
@@ -1140,8 +1505,9 @@ export default function SentencesModule({ grade }: Props) {
 
                       {/* Shared Once-Per-Lesson Reference Card */}
                       <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3">
-                        {/* Grade 4 collapsible grammar note */}
-                        {grade === 4 && (activeGrammar || activePhonics) && (
+                        {/* Grade 4 & 5 collapsible grammar note */}
+                        {hasGrammarSection &&
+                          (activeGrammar || activePhonics || activeSpecialNote) && (
                           <div className="space-y-2">
                             <button
                               type="button"
@@ -1192,6 +1558,14 @@ export default function SentencesModule({ grade }: Props) {
                                       🔤 파닉스:
                                     </span>
                                     <span>{activePhonics}</span>
+                                  </div>
+                                )}
+                                {activeSpecialNote && (
+                                  <div className="text-xs text-teal-800 font-semibold pt-0.5">
+                                    <span className="font-bold mr-1">
+                                      🌏 문화·역사:
+                                    </span>
+                                    <span>{activeSpecialNote}</span>
                                   </div>
                                 )}
                               </div>
@@ -1284,6 +1658,71 @@ export default function SentencesModule({ grade }: Props) {
                           </div>
                         )}
 
+                        {g6SupportWords.length > 0 && (
+                          <div className="pt-2 border-t border-slate-100 space-y-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOpenLessonSupportWords((prev) => ({
+                                  ...prev,
+                                  [supportToggleKey]: !isSupportOpen,
+                                }))
+                              }
+                              aria-expanded={isSupportOpen}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50/70 hover:bg-sky-100/70 px-3 py-1.5 text-xs font-bold text-sky-900 cursor-pointer transition-colors"
+                            >
+                              <Volume2 size={13} className="text-sky-600" />
+                              <span>
+                                추가 핵심 단어 (클릭해서 듣기) · {g6SupportWords.length}개
+                              </span>
+                              {isSupportOpen ? (
+                                <ChevronUp size={13} />
+                              ) : (
+                                <ChevronDown size={13} />
+                              )}
+                            </button>
+                            {isSupportOpen && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {g6SupportWords.map((sw) => {
+                                  const swId = `sw-${groupKey}-${sw}`;
+                                  const meta = GRADE6_SUPPORT_WORD_META[sw.toLowerCase()];
+                                  return (
+                                    <button
+                                      key={sw}
+                                      type="button"
+                                      title={meta ? `${sw} — ${meta.korean}` : sw}
+                                      onClick={() => speakWord(sw, swId)}
+                                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                                        activeSpeech === swId
+                                          ? "bg-sky-600 text-white border-sky-700"
+                                          : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-sky-50"
+                                      }`}
+                                    >
+                                      <span
+                                        className="font-english"
+                                        style={{ fontFamily: "'Fredoka', sans-serif" }}
+                                      >
+                                        {sw}
+                                      </span>
+                                      {meta && (
+                                        <span
+                                          className={`text-[11px] font-normal ${
+                                            activeSpeech === swId
+                                              ? "text-sky-100"
+                                              : "text-slate-500"
+                                          }`}
+                                        >
+                                          {meta.korean}
+                                        </span>
+                                      )}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
                         {/* Scannable Teacher Tip */}
                         <div className="pt-2 border-t border-slate-100 text-xs text-slate-600 flex items-start gap-2 leading-relaxed">
                           <span className="font-bold text-amber-700 shrink-0">
@@ -1304,8 +1743,8 @@ export default function SentencesModule({ grade }: Props) {
           </div>
         )}
 
-      {/* ── 3B-2. All Publishers Selected (or Grades 5–6): Topic-Grouped View ── */}
-      {(grade !== 4 || sectionMode === "patterns") &&
+      {/* ── 3B-2. All Publishers Selected (or Grade 6): Topic-Grouped View ── */}
+      {(!hasGrammarSection || sectionMode === "patterns") &&
         (selectedPublisher === "all" || !hasTextbookMapping) && (
           <div className="space-y-3.5">
             {gradePatterns.map((p, idx) => {
@@ -1316,13 +1755,27 @@ export default function SentencesModule({ grade }: Props) {
                   ? p.textbookMatches?.[activeLessonIdx] ?? null
                   : null;
               const activePub = activeMatch
-                ? GRADE3_PUBLISHER_MAP[activeMatch.publisherId]
+                ? ALL_PUBLISHER_MAP[activeMatch.publisherId]
                 : null;
               const subPatterns = getSubPatternsForCard(
                 p,
                 activeMatch,
                 VOCAB_LOOKUP
               );
+              const activeLessonG6: Grade6TextbookLesson | null =
+                activeMatch && p.grade === 6
+                  ? findGrade6Lesson(
+                      activeMatch.publisherId,
+                      activeMatch.lessonOrder
+                    )
+                  : null;
+              const activeLessonG5: Grade5TextbookLesson | null =
+                activeMatch && p.grade === 5
+                  ? findGrade5Lesson(
+                      activeMatch.publisherId,
+                      activeMatch.lessonOrder
+                    )
+                  : null;
               const activeLessonG4: Grade4TextbookLesson | null =
                 activeMatch && p.grade === 4
                   ? findGrade4Lesson(
@@ -1331,13 +1784,24 @@ export default function SentencesModule({ grade }: Props) {
                     )
                   : null;
               const activeLessonG3: TextbookLesson | null =
-                activeMatch && p.grade !== 4
+                activeMatch && p.grade === 3
                   ? findTextbookLesson(
                       activeMatch.publisherId,
                       activeMatch.lessonOrder
                     )
                   : null;
-              const activeLesson = activeLessonG4 ?? activeLessonG3;
+              const activeLesson =
+                activeLessonG6 ??
+                activeLessonG5 ??
+                activeLessonG4 ??
+                activeLessonG3;
+              const g6SupportWords = activeLessonG6
+                ? getGrade6LessonSupportWords(activeLessonG6)
+                : [];
+              const topicSupportToggleKey = `topic-sw::${p.id}::${activeMatch?.publisherId ?? ""}-${activeMatch?.lessonOrder ?? ""}`;
+              const isTopicSupportOpen = Boolean(
+                openLessonSupportWords[topicSupportToggleKey]
+              );
 
               const exampleItems = (() => {
                 if (!activeLesson) return p.examples;
@@ -1353,7 +1817,11 @@ export default function SentencesModule({ grade }: Props) {
                     tm.korean
                   );
                 }
-                const sentences = activeLessonG4
+                const sentences = activeLessonG6
+                  ? getGrade6LessonSentences(activeLessonG6)
+                  : activeLessonG5
+                  ? getGrade5LessonSentences(activeLessonG5)
+                  : activeLessonG4
                   ? getGrade4LessonSentences(activeLessonG4)
                   : getLessonSentences(activeLessonG3!);
                 return sentences.map((s) => ({
@@ -1365,20 +1833,25 @@ export default function SentencesModule({ grade }: Props) {
                 }));
               })();
 
-              const activeGrammar =
-                p.grade === 4
-                  ? activeMatch?.grammarFocus ?? p.grammarFocus
-                  : undefined;
-              const activeGrammarKo =
-                p.grade === 4
-                  ? activeMatch?.grammarFocusKo ?? p.grammarFocusKo
-                  : undefined;
-              const activePhonics =
-                p.grade === 4
-                  ? activeMatch?.phonicsFocus ?? activeLessonG4?.phonics
+              const activeGrammar = hasGrammarSection
+                ? activeMatch?.grammarFocus ?? p.grammarFocus
+                : undefined;
+              const activeGrammarKo = hasGrammarSection
+                ? activeMatch?.grammarFocusKo ?? p.grammarFocusKo
+                : undefined;
+              const activePhonics = hasGrammarSection
+                ? activeMatch?.phonicsFocus ??
+                  activeLessonG6?.phonics ??
+                  activeLessonG5?.phonics ??
+                  activeLessonG4?.phonics
+                : undefined;
+              const activeSpecialNote =
+                p.grade === 5
+                  ? activeMatch?.specialNote ?? activeLessonG5?.specialNote
                   : undefined;
               const isGrammarNoteOpen =
-                openGrammarNotes[p.id] ?? Boolean(activeMatch && p.grade === 4);
+                openGrammarNotes[p.id] ??
+                Boolean(activeMatch && hasGrammarSection);
 
               const displayPattern = activeMatch?.patternFrame ?? p.pattern;
               const displayKorean = activeMatch ? activeMatch.korean : p.korean;
@@ -1390,6 +1863,13 @@ export default function SentencesModule({ grade }: Props) {
               const cardScopeKey = activeMatch
                 ? `${p.id}::${activeMatch.publisherId}-${activeMatch.lessonOrder}`
                 : `${p.id}::base`;
+              const activeMatchQuickTips = activeMatch
+                ? getQuickTipsForLesson(
+                    p.grade,
+                    activeMatch.publisherId,
+                    activeMatch.lessonOrder
+                  )
+                : [];
 
               return (
                 <div
@@ -1420,7 +1900,7 @@ export default function SentencesModule({ grade }: Props) {
                         </span>
 
                         {(p.textbookMatches ?? []).map((match, mIdx) => {
-                          const pub = GRADE3_PUBLISHER_MAP[match.publisherId];
+                          const pub = ALL_PUBLISHER_MAP[match.publisherId];
                           const isActiveLesson = activeLessonIdx === mIdx;
                           return (
                             <button
@@ -1512,6 +1992,13 @@ export default function SentencesModule({ grade }: Props) {
                         </div>
                       )}
 
+                      {activeMatchQuickTips.length > 0 && (
+                        <QuickTipCard
+                          tips={activeMatchQuickTips}
+                          scopeKey={`topic-${cardScopeKey}`}
+                        />
+                      )}
+
                       {subPatterns.length > 0 ? (
                         <div className="space-y-2.5">
                           {subPatterns.map((sub, si) =>
@@ -1564,7 +2051,8 @@ export default function SentencesModule({ grade }: Props) {
 
                       {/* Shared Once-Per-Lesson/Topic Reference Card */}
                       <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3">
-                        {grade === 4 && (activeGrammar || activePhonics) && (
+                        {hasGrammarSection &&
+                          (activeGrammar || activePhonics || activeSpecialNote) && (
                           <div className="space-y-2">
                             <button
                               type="button"
@@ -1615,6 +2103,14 @@ export default function SentencesModule({ grade }: Props) {
                                       🔤 파닉스:
                                     </span>
                                     <span>{activePhonics}</span>
+                                  </div>
+                                )}
+                                {activeSpecialNote && (
+                                  <div className="text-xs text-teal-800 font-semibold pt-0.5">
+                                    <span className="font-bold mr-1">
+                                      🌏 문화·역사:
+                                    </span>
+                                    <span>{activeSpecialNote}</span>
                                   </div>
                                 )}
                               </div>
@@ -1712,6 +2208,71 @@ export default function SentencesModule({ grade }: Props) {
                           </div>
                         )}
 
+                        {g6SupportWords.length > 0 && (
+                          <div className="pt-2 border-t border-slate-100 space-y-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOpenLessonSupportWords((prev) => ({
+                                  ...prev,
+                                  [topicSupportToggleKey]: !isTopicSupportOpen,
+                                }))
+                              }
+                              aria-expanded={isTopicSupportOpen}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50/70 hover:bg-sky-100/70 px-3 py-1.5 text-xs font-bold text-sky-900 cursor-pointer transition-colors"
+                            >
+                              <Volume2 size={13} className="text-sky-600" />
+                              <span>
+                                추가 핵심 단어 (클릭해서 듣기) · {g6SupportWords.length}개
+                              </span>
+                              {isTopicSupportOpen ? (
+                                <ChevronUp size={13} />
+                              ) : (
+                                <ChevronDown size={13} />
+                              )}
+                            </button>
+                            {isTopicSupportOpen && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {g6SupportWords.map((sw) => {
+                                  const swId = `topicsw-${p.id}-${sw}`;
+                                  const meta = GRADE6_SUPPORT_WORD_META[sw.toLowerCase()];
+                                  return (
+                                    <button
+                                      key={sw}
+                                      type="button"
+                                      title={meta ? `${sw} — ${meta.korean}` : sw}
+                                      onClick={() => speakWord(sw, swId)}
+                                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                                        activeSpeech === swId
+                                          ? "bg-sky-600 text-white border-sky-700"
+                                          : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-sky-50"
+                                      }`}
+                                    >
+                                      <span
+                                        className="font-english"
+                                        style={{ fontFamily: "'Fredoka', sans-serif" }}
+                                      >
+                                        {sw}
+                                      </span>
+                                      {meta && (
+                                        <span
+                                          className={`text-[11px] font-normal ${
+                                            activeSpeech === swId
+                                              ? "text-sky-100"
+                                              : "text-slate-500"
+                                          }`}
+                                        >
+                                          {meta.korean}
+                                        </span>
+                                      )}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
                         {variantGroups.length > 0 && (
                           <div className="pt-2 border-t border-slate-100">
                             <button
@@ -1745,7 +2306,7 @@ export default function SentencesModule({ grade }: Props) {
                                         <div className="flex flex-wrap items-center gap-1">
                                           {group.matches.map((m, mIdx) => {
                                             const pub =
-                                              GRADE3_PUBLISHER_MAP[
+                                              ALL_PUBLISHER_MAP[
                                                 m.publisherId
                                               ];
                                             return (

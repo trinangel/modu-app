@@ -1,7 +1,20 @@
 import { VOCABULARY_DATABASE } from "./vocab-database";
 import { grade3Vocab, GRADE3_CATEGORIES } from "@/data/grade3Vocab";
+import {
+  grade3ExtraVocab,
+  grade3TextbookTagsByWord,
+} from "@/data/grade3TextbookVocab";
+import { grade4Vocab, GRADE4_CATEGORIES } from "@/data/grade4Vocab";
+import { grade5Vocab, GRADE5_CATEGORIES } from "@/data/grade5Vocab";
+import { grade6Vocab, GRADE6_CATEGORIES } from "@/data/grade6Vocab";
+import {
+  RAW_SUPPORT_WORDS,
+  SUPPORT_GROUPS_BY_GRADE,
+  getSupportWordsForGrade,
+} from "@/data/supportWords";
 import { GRADE3_VISUALS } from "@/data/grade3Visuals";
 import { GRADE3_EXAMPLES } from "@/data/grade3Examples";
+import { VOCAB_EXAMPLES } from "@/data/vocabExamples";
 import { NEW_ICON_OVERRIDES } from "@/data/newIcons";
 import {
   GRADE3_SENTENCE_PATTERNS,
@@ -9,6 +22,8 @@ import {
   GRADE3_PUBLISHER_MAP,
 } from "@/data/grade3SentencePatterns";
 import { GRADE4_SENTENCE_PATTERNS } from "@/data/grade4SentencePatterns";
+import { GRADE5_SENTENCE_PATTERNS } from "@/data/grade5SentencePatterns";
+import { GRADE6_SENTENCE_PATTERNS } from "@/data/grade6SentencePatterns";
 // Import shared types for local use; re-export for backward compatibility
 import type {
   Grade,
@@ -31,6 +46,37 @@ export type {
   SentencePattern,
 } from "./types";
 export { GRADE3_PUBLISHERS, GRADE3_PUBLISHER_MAP };
+
+const VISANG_PUBLISHER: PublisherInfo = {
+  id: "visang",
+  nameEn: "Visang",
+  nameKo: "비상",
+  shortKo: "비상",
+  badgeClass: "bg-cyan-50 text-cyan-800 border-cyan-200 hover:bg-cyan-100",
+  activeClass: "bg-cyan-600 text-white border-cyan-700 shadow-xs",
+};
+
+/** 2022 Revised Curriculum active Grade 5 English textbook publishers (9종, incl. Visang). */
+export const GRADE5_PUBLISHERS: PublisherInfo[] = [
+  GRADE3_PUBLISHER_MAP.donga,
+  GRADE3_PUBLISHER_MAP.mirae,
+  GRADE3_PUBLISHER_MAP["cheonjae-ham"],
+  GRADE3_PUBLISHER_MAP["cheonjae-lee"],
+  GRADE3_PUBLISHER_MAP["cheonjae-kim"],
+  GRADE3_PUBLISHER_MAP.iscream,
+  VISANG_PUBLISHER,
+  GRADE3_PUBLISHER_MAP["ybm-kim"],
+  GRADE3_PUBLISHER_MAP["ybm-choi"],
+];
+
+export const ALL_PUBLISHER_MAP: Record<PublisherId, PublisherInfo> = {
+  ...GRADE3_PUBLISHER_MAP,
+  visang: VISANG_PUBLISHER,
+};
+
+export function getPublishersForGrade(grade: Grade): PublisherInfo[] {
+  return grade === 5 || grade === 6 ? GRADE5_PUBLISHERS : GRADE3_PUBLISHERS;
+}
 
 export interface CurriculumMeta {
   grade: Grade;
@@ -148,7 +194,7 @@ for (const w of VOCABULARY_DATABASE) {
   if (!legacyByWord.has(key)) legacyByWord.set(key, w);
 }
 
-export const GRADE3_WORDS: VocabWord[] = grade3Vocab.map((g) => {
+const grade3CoreWords: VocabWord[] = grade3Vocab.map((g) => {
   const legacy = legacyByWord.get(g.english.toLowerCase());
   const visual = GRADE3_VISUALS[g.english];
   return {
@@ -169,35 +215,251 @@ export const GRADE3_WORDS: VocabWord[] = grade3Vocab.map((g) => {
     emoji: visual?.emoji ?? legacy?.emoji ?? "⭐",
     exampleSentence: GRADE3_EXAMPLES[g.id]?.en ?? "",
     exampleKorean: GRADE3_EXAMPLES[g.id]?.ko ?? "",
+    textbookTags: grade3TextbookTagsByWord.get(g.english.toLowerCase().trim()),
   };
 });
 
-const seenWords = new Set<string>(
-  GRADE3_WORDS.map((w) => w.english.toLowerCase().trim())
-);
+const grade3ExtraWords: VocabWord[] = grade3ExtraVocab.map((g) => {
+  const key = g.english.toLowerCase().trim();
+  const legacy = legacyByWord.get(key);
+  const visual = GRADE3_VISUALS[g.english] ?? GRADE3_VISUALS[key];
+  return {
+    id: g.id,
+    word: g.english,
+    english: g.english,
+    meaning: g.korean,
+    korean: g.korean,
+    phonics: "",
+    grade: 3,
+    category: g.category,
+    theme: g.category,
+    iconKey:
+      NEW_ICON_OVERRIDES[key] ??
+      visual?.icon ??
+      legacy?.iconKey ??
+      "",
+    emoji: g.emoji || visual?.emoji || legacy?.emoji || "⭐",
+    exampleSentence: legacy?.exampleSentence || VOCAB_EXAMPLES[key]?.en || "",
+    exampleKorean: legacy?.exampleKorean || VOCAB_EXAMPLES[key]?.ko || "",
+    textbookTags: g.textbookTags,
+  };
+});
+
+export const GRADE3_WORDS: VocabWord[] = [
+  ...grade3CoreWords,
+  ...grade3ExtraWords,
+];
+
+const grade3ByWord = new Map<string, VocabWord>();
+for (const w of GRADE3_WORDS) {
+  grade3ByWord.set(w.english.toLowerCase().trim(), w);
+}
+
+export const GRADE4_WORDS: VocabWord[] = grade4Vocab.map((g) => {
+  const key = g.english.toLowerCase().trim();
+  const fromG3 = grade3ByWord.get(key);
+  const legacy = legacyByWord.get(key);
+  const visual = GRADE3_VISUALS[g.english] ?? GRADE3_VISUALS[key];
+  return {
+    id: g.id,
+    word: g.english,
+    english: g.english,
+    meaning: g.korean,
+    korean: g.korean,
+    phonics: "",
+    grade: 4,
+    category: g.category,
+    theme: g.category,
+    iconKey:
+      NEW_ICON_OVERRIDES[key] ??
+      fromG3?.iconKey ??
+      visual?.icon ??
+      legacy?.iconKey ??
+      "",
+    emoji: g.emoji || fromG3?.emoji || legacy?.emoji || "⭐",
+    exampleSentence:
+      fromG3?.exampleSentence ||
+      legacy?.exampleSentence ||
+      VOCAB_EXAMPLES[key]?.en ||
+      "",
+    exampleKorean:
+      fromG3?.exampleKorean ||
+      legacy?.exampleKorean ||
+      VOCAB_EXAMPLES[key]?.ko ||
+      "",
+    textbookTags: g.textbookTags,
+  };
+});
+
+const grade4ByWord = new Map<string, VocabWord>();
+for (const w of GRADE4_WORDS) {
+  grade4ByWord.set(w.english.toLowerCase().trim(), w);
+}
+
+export const GRADE5_WORDS: VocabWord[] = grade5Vocab.map((g) => {
+  const key = g.english.toLowerCase().trim();
+  const fromG3 = grade3ByWord.get(key);
+  const fromG4 = grade4ByWord.get(key);
+  const legacy = legacyByWord.get(key);
+  const visual = GRADE3_VISUALS[g.english] ?? GRADE3_VISUALS[key];
+  return {
+    id: g.id,
+    word: g.english,
+    english: g.english,
+    meaning: g.korean,
+    korean: g.korean,
+    phonics: "",
+    grade: 5,
+    category: g.category,
+    theme: g.category,
+    iconKey:
+      NEW_ICON_OVERRIDES[key] ??
+      fromG4?.iconKey ??
+      fromG3?.iconKey ??
+      visual?.icon ??
+      legacy?.iconKey ??
+      "",
+    emoji: g.emoji || fromG4?.emoji || fromG3?.emoji || legacy?.emoji || "⭐",
+    exampleSentence:
+      fromG4?.exampleSentence ||
+      fromG3?.exampleSentence ||
+      legacy?.exampleSentence ||
+      VOCAB_EXAMPLES[key]?.en ||
+      "",
+    exampleKorean:
+      fromG4?.exampleKorean ||
+      fromG3?.exampleKorean ||
+      legacy?.exampleKorean ||
+      VOCAB_EXAMPLES[key]?.ko ||
+      "",
+    textbookTags: g.textbookTags,
+  };
+});
+
+const grade5ByWord = new Map<string, VocabWord>();
+for (const w of GRADE5_WORDS) {
+  grade5ByWord.set(w.english.toLowerCase().trim(), w);
+}
+
+export const GRADE6_WORDS: VocabWord[] = grade6Vocab.map((g) => {
+  const key = g.english.toLowerCase().trim();
+  const fromG3 = grade3ByWord.get(key);
+  const fromG4 = grade4ByWord.get(key);
+  const fromG5 = grade5ByWord.get(key);
+  const legacy = legacyByWord.get(key);
+  const visual = GRADE3_VISUALS[g.english] ?? GRADE3_VISUALS[key];
+  return {
+    id: g.id,
+    word: g.english,
+    english: g.english,
+    meaning: g.korean,
+    korean: g.korean,
+    phonics: "",
+    grade: 6,
+    category: g.category,
+    theme: g.category,
+    iconKey:
+      NEW_ICON_OVERRIDES[key] ??
+      fromG5?.iconKey ??
+      fromG4?.iconKey ??
+      fromG3?.iconKey ??
+      visual?.icon ??
+      legacy?.iconKey ??
+      "",
+    emoji:
+      g.emoji ||
+      fromG5?.emoji ||
+      fromG4?.emoji ||
+      fromG3?.emoji ||
+      legacy?.emoji ||
+      "⭐",
+    exampleSentence:
+      fromG5?.exampleSentence ||
+      fromG4?.exampleSentence ||
+      fromG3?.exampleSentence ||
+      legacy?.exampleSentence ||
+      VOCAB_EXAMPLES[key]?.en ||
+      "",
+    exampleKorean:
+      fromG5?.exampleKorean ||
+      fromG4?.exampleKorean ||
+      fromG3?.exampleKorean ||
+      legacy?.exampleKorean ||
+      VOCAB_EXAMPLES[key]?.ko ||
+      "",
+    textbookTags: g.textbookTags,
+  };
+});
 
 export const vocabularyData: VocabWord[] = [
   ...GRADE3_WORDS,
-  ...VOCABULARY_DATABASE.filter((w) => {
-    if (w.grade === 3) return false;
-    const key = (w.word || w.english).toLowerCase().trim();
-    if (seenWords.has(key)) return false;
-    seenWords.add(key);
-    return true;
-  }).map((w) => {
-    const override = NEW_ICON_OVERRIDES[(w.word || w.english).toLowerCase().trim()];
-    return override ? { ...w, iconKey: override } : w;
-  }),
+  ...GRADE4_WORDS,
+  ...GRADE5_WORDS,
+  ...GRADE6_WORDS,
 ];
 
-/** Category keys for a grade, in display order (Grade 3 uses the curated order). */
+const officialByWord = new Map<string, VocabWord>();
+for (const w of vocabularyData) {
+  const key = (w.word || w.english).toLowerCase().trim();
+  if (!officialByWord.has(key)) officialByWord.set(key, w);
+}
+
+/**
+ * Grade 3–6 "문장 이해 필수 단어 (Support Words)" enriched with matching SVG iconKeys
+ * where official Key Words already have one. Kept separate from `vocabularyData`
+ * so official textbook Key Word decks and counts stay untouched.
+ */
+export const SUPPORT_WORDS: VocabWord[] = RAW_SUPPORT_WORDS.map((w) => {
+  const key = (w.english || w.word).toLowerCase().trim();
+  const match = officialByWord.get(key);
+  const legacy = legacyByWord.get(key);
+  const visual = GRADE3_VISUALS[w.english] ?? GRADE3_VISUALS[key];
+  return {
+    ...w,
+    iconKey: NEW_ICON_OVERRIDES[key] ?? match?.iconKey ?? visual?.icon ?? "",
+    emoji: w.emoji || match?.emoji || "⭐",
+    exampleSentence:
+      w.exampleSentence ||
+      match?.exampleSentence ||
+      legacy?.exampleSentence ||
+      VOCAB_EXAMPLES[key]?.en ||
+      "",
+    exampleKorean:
+      w.exampleKorean ||
+      match?.exampleKorean ||
+      legacy?.exampleKorean ||
+      VOCAB_EXAMPLES[key]?.ko ||
+      "",
+  };
+});
+
+export { SUPPORT_GROUPS_BY_GRADE, getSupportWordsForGrade };
+
+/** Category keys for a grade, in display order (Grades 3, 4 & 5 use curated orders). */
 export function getCategoriesForGrade(grade: Grade | "all"): string[] {
   const words =
     grade === "all" ? vocabularyData : vocabularyData.filter((w) => w.grade === grade);
   const present = new Set(words.map((w) => w.category || w.theme));
   const ordered: string[] = [];
   if (grade === 3 || grade === "all") {
-    for (const c of GRADE3_CATEGORIES) if (present.has(c.key)) ordered.push(c.key);
+    for (const c of GRADE3_CATEGORIES) {
+      if (present.has(c.key) && !ordered.includes(c.key)) ordered.push(c.key);
+    }
+  }
+  if (grade === 4 || grade === "all") {
+    for (const c of GRADE4_CATEGORIES) {
+      if (present.has(c.key) && !ordered.includes(c.key)) ordered.push(c.key);
+    }
+  }
+  if (grade === 5 || grade === "all") {
+    for (const c of GRADE5_CATEGORIES) {
+      if (present.has(c.key) && !ordered.includes(c.key)) ordered.push(c.key);
+    }
+  }
+  if (grade === 6 || grade === "all") {
+    for (const c of GRADE6_CATEGORIES) {
+      if (present.has(c.key) && !ordered.includes(c.key)) ordered.push(c.key);
+    }
   }
   for (const c of present) if (!ordered.includes(c)) ordered.push(c);
   return ordered;
@@ -207,6 +469,12 @@ export function getCategoriesForGrade(grade: Grade | "all"): string[] {
 export function getCategoryDisplay(category: string): { emoji: string; label: string } {
   const g3 = GRADE3_CATEGORIES.find((c) => c.key === category);
   if (g3) return { emoji: g3.emoji, label: category };
+  const g4 = GRADE4_CATEGORIES.find((c) => c.key === category);
+  if (g4) return { emoji: g4.emoji, label: category };
+  const g5 = GRADE5_CATEGORIES.find((c) => c.key === category);
+  if (g5) return { emoji: g5.emoji, label: category };
+  const g6 = GRADE6_CATEGORIES.find((c) => c.key === category);
+  if (g6) return { emoji: g6.emoji, label: category };
   return { emoji: "📌", label: CATEGORY_LABELS_KO[category] || category };
 }
 
@@ -217,110 +485,9 @@ export const SENTENCE_PATTERNS: SentencePattern[] = [
   // ── 4학년 핵심 패턴 (2022 개정 8종 교과서 90단원 통합 매핑)
   ...GRADE4_SENTENCE_PATTERNS,
 
-  // ── 5학년 핵심 패턴
-  {
-    id: "g5-p1",
-    pattern: "I want to be ___.",
-    korean: "저는 ~가 되고 싶어요.",
-    grade: 5,
-    curriculumCategory: "희망 및 장래희망",
-    slotPractice: {
-      templateEn: "I want to be {slot}.",
-      baseKorean: "저는 [ ___ ]가 되고 싶어요.",
-      slotLabelKo: "장래희망 직업 고르기",
-      slotLabelBilingual: "Choose a job · 장래희망 바꾸기",
-      slotLabelEn: "Choose a dream job to swap in",
-      options: [
-        { id: "scientist", english: "a scientist", korean: "과학자", emoji: "🔬", fullKorean: "저는 과학자가 되고 싶어요." },
-        { id: "doctor", english: "a doctor", korean: "의사", emoji: "👨‍⚕️", fullKorean: "저는 의사가 되고 싶어요." },
-        { id: "teacher", english: "a teacher", korean: "선생님", emoji: "👩‍🏫", fullKorean: "저는 선생님이 되고 싶어요." },
-        { id: "artist", english: "an artist", korean: "화가 · 예술가", emoji: "🎨", fullKorean: "저는 화가가 되고 싶어요." },
-      ],
-    },
-    examples: [
-      { english: "I want to be a scientist.", korean: "저는 과학자가 되고 싶어요.", emoji: "🔬" },
-      { english: "I want to be a kind doctor.", korean: "저는 친절한 의사가 되고 싶어요.", emoji: "👨‍⚕️" },
-      { english: "I want to be a soccer player.", korean: "저는 축구 선수가 되고 싶어요.", emoji: "⚽" },
-    ],
-    teacherTip: "'want to be a/an + 직업명'으로 나의 꿈과 미래를 표현해보세요!",
-  },
-  {
-    id: "g5-p2",
-    pattern: "Where is the ___?",
-    korean: "~가 어디에 있나요?",
-    grade: 5,
-    curriculumCategory: "장소 및 길 안내",
-    slotPractice: {
-      templateEn: "Where is the {slot}?",
-      baseKorean: "[ ___ ]이(가) 어디에 있나요?",
-      slotLabelKo: "장소 이름 고르기",
-      slotLabelBilingual: "Choose a place · 장소 바꾸기",
-      slotLabelEn: "Choose a place to swap in",
-      options: [
-        { id: "library", english: "library", korean: "도서관", emoji: "🏛️", fullKorean: "도서관이 어디에 있나요?" },
-        { id: "post-office", english: "post office", korean: "우체국", emoji: "📮", fullKorean: "우체국이 어디에 있나요?" },
-        { id: "hospital", english: "hospital", korean: "병원", emoji: "🏥", fullKorean: "병원이 어디에 있나요?" },
-        { id: "park", english: "park", korean: "공원", emoji: "🌳", fullKorean: "공원이 어디에 있나요?" },
-      ],
-    },
-    examples: [
-      { english: "Where is the library? — Go straight and turn left.", korean: "도서관이 어디 있나요? — 직진해서 좌회전하세요.", emoji: "🏛️" },
-      { english: "Where is the post office? — It's on your right.", korean: "우체국이 어디예요? — 오른편에 있어요.", emoji: "📮" },
-    ],
-    teacherTip: "학교나 동네 지도를 보며 친구에게 영어로 길을 안내해 보세요!",
-  },
+  // ── 5학년 핵심 패턴 (2022 개정 9종 교과서 108단원 통합 매핑)
+  ...GRADE5_SENTENCE_PATTERNS,
 
-  // ── 6학년 핵심 패턴
-  {
-    id: "g6-p1",
-    pattern: "What did you do yesterday? — I ___.",
-    korean: "어제 무엇을 했나요? — 저는 ~을 했어요.",
-    grade: 6,
-    curriculumCategory: "과거 일과 경험 표현",
-    slotPractice: {
-      templateEn: "What did you do yesterday? — I {slot}.",
-      baseKorean: "어제 무엇을 했나요? — 저는 [ ___ ].",
-      slotLabelKo: "과거 행동 고르기",
-      slotLabelBilingual: "Swap a past action · 과거 행동",
-      slotLabelEn: "Choose a past action to swap in",
-      options: [
-        { id: "visited", english: "visited my grandparents", korean: "조부모님 댁에 갔다", emoji: "🏡", fullKorean: "어제 무엇을 했나요? — 조부모님 댁을 방문했어요." },
-        { id: "tennis", english: "played tennis", korean: "테니스를 쳤다", emoji: "🎾", fullKorean: "어제 무엇을 했나요? — 테니스를 쳤어요." },
-        { id: "book", english: "read a mystery book", korean: "추리 책을 읽었다", emoji: "📖", fullKorean: "어제 무엇을 했나요? — 추리 소설을 읽었어요." },
-        { id: "movie", english: "watched a movie", korean: "영화를 봤다", emoji: "🎬", fullKorean: "어제 무엇을 했나요? — 영화를 봤어요." },
-      ],
-    },
-    examples: [
-      { english: "What did you do yesterday? — I visited my grandparents.", korean: "어제 뭐 했어요? — 조부모님 댁을 방문했어요.", emoji: "🏡" },
-      { english: "What did you do yesterday? — I played tennis.", korean: "어제 뭐 했어요? — 테니스를 쳤어요.", emoji: "🎾" },
-      { english: "What did you do yesterday? — I read a mystery book.", korean: "어제 뭐 했어요? — 추리 소설을 읽었어요.", emoji: "📖" },
-    ],
-    teacherTip: "동사 과거형(-ed 또는 불규칙 형태)을 사용하여 지나간 일을 이야기해요!",
-  },
-  {
-    id: "g6-p2",
-    pattern: "In my opinion, we should ___.",
-    korean: "제 생각에는 우리가 ~해야 해요.",
-    grade: 6,
-    curriculumCategory: "의견 제시 및 토론",
-    slotPractice: {
-      templateEn: "In my opinion, we should {slot}.",
-      baseKorean: "제 생각에는 우리가 [ ___ ]해야 해요.",
-      slotLabelKo: "생각이나 제안 고르기",
-      slotLabelBilingual: "Choose an idea · 생각 바꾸기",
-      slotLabelEn: "Choose an idea to swap in",
-      options: [
-        { id: "nature", english: "protect the environment", korean: "환경을 보호하다", emoji: "🌿", fullKorean: "제 생각에는 우리가 환경을 보호해야 해요." },
-        { id: "listen", english: "listen to each other", korean: "서로의 말을 듣다", emoji: "👂", fullKorean: "제 생각에는 우리가 서로의 말을 들어야 해요." },
-        { id: "energy", english: "save energy together", korean: "함께 에너지를 아끼다", emoji: "💡", fullKorean: "제 생각에는 우리가 함께 에너지를 아껴야 해요." },
-        { id: "recycle", english: "recycle paper and cans", korean: "종이와 캔을 재활용하다", emoji: "♻️", fullKorean: "제 생각에는 우리가 종이와 캔을 재활용해야 해요." },
-      ],
-    },
-    examples: [
-      { english: "In my opinion, we should protect the environment.", korean: "제 생각에는 우리가 환경을 보호해야 해요.", emoji: "🌿" },
-      { english: "In my opinion, we should listen to each other.", korean: "제 생각에는 서로의 말을 경청해야 해요.", emoji: "👂" },
-      { english: "In my opinion, teamwork brings the best result.", korean: "제 생각에는 협동이 최고의 결과를 만듭니다.", emoji: "🤝" },
-    ],
-    teacherTip: "중학교 영어 발표 및 토론에 연계되는 대표적인 논리적 의견 제시 표현입니다!",
-  },
+  // ── 6학년 핵심 패턴 (2022 개정 9종 교과서 108단원 통합 매핑)
+  ...GRADE6_SENTENCE_PATTERNS,
 ];

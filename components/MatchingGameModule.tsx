@@ -25,14 +25,24 @@ import {
 } from "lucide-react";
 import {
   Grade,
+  PublisherId,
   ViewId,
   VoiceGender,
   WordCollection,
   GameWordSource,
   VocabWord,
 } from "@/lib/types";
-import { GRADE3_WORDS, vocabularyData } from "@/lib/data";
-import { GRADE3_CATEGORIES } from "@/data/grade3Vocab";
+import {
+  GRADE3_WORDS,
+  vocabularyData,
+  getCategoriesForGrade,
+  getCategoryDisplay,
+} from "@/lib/data";
+import {
+  formatPublisherLabel,
+  getTextbookAllWords,
+  getTextbookLessonDecks,
+} from "@/lib/textbookSelection";
 import { getWordsForGameSource } from "@/lib/collections";
 import { speakText } from "@/lib/tts";
 import SpeedMatchBonus from "./SpeedMatchBonus";
@@ -49,6 +59,11 @@ import {
   clearScoreboardForMode,
   formatScoreDate,
 } from "@/lib/scoreboard";
+import {
+  SOUND_SETTING_EVENT,
+  loadSoundEnabled,
+  saveSoundEnabled,
+} from "@/lib/soundSettings";
 
 const QUIZ_SECONDS = 12;
 const QUIZ_QUESTIONS = 10;
@@ -60,6 +75,8 @@ interface Props {
   voiceGender?: VoiceGender;
   collections: WordCollection[];
   initialCollectionId?: string | null;
+  selectedPublisher?: PublisherId | "all";
+  onOpenTextbookPicker?: () => void;
 }
 
 type GameMode = "pairs" | "quiz" | "maze" | "snake";
@@ -125,8 +142,24 @@ export default function MatchingGameModule({
   voiceGender = "female",
   collections,
   initialCollectionId = null,
+  selectedPublisher = "all",
+  onOpenTextbookPicker,
 }: Props) {
-  // Deck source state: either a custom collection or curriculum dataset
+  const gradeWords = useMemo(
+    () => vocabularyData.filter((w) => w.grade === grade),
+    [grade]
+  );
+  const gradeCategories = useMemo(() => getCategoriesForGrade(grade), [grade]);
+  const lessonDecks = useMemo(
+    () => getTextbookLessonDecks(grade, selectedPublisher),
+    [grade, selectedPublisher]
+  );
+  const textbookAllWords = useMemo(
+    () => getTextbookAllWords(grade, selectedPublisher),
+    [grade, selectedPublisher]
+  );
+
+  // Deck source state: custom collection, saved-textbook lesson, or grade dataset
   const [selectedSource, setSelectedSource] = useState<GameWordSource>(() => {
     if (initialCollectionId) {
       const col = collections.find((c) => c.id === initialCollectionId);
@@ -134,12 +167,55 @@ export default function MatchingGameModule({
         return { type: "collection", collectionId: initialCollectionId };
       }
     }
-    return { type: "category", grade: 3, category: "All" };
+    if (selectedPublisher !== "all") {
+      return {
+        type: "lesson",
+        grade,
+        publisherId: selectedPublisher,
+        lesson: "all",
+      };
+    }
+    return { type: "category", grade, category: "All" };
   });
+
+  // Keep non-collection deck synced with saved global Grade + Textbook changes
+  useEffect(() => {
+    setSelectedSource((prev) => {
+      if (prev.type === "collection") return prev;
+      if (lessonDecks.length > 0 && selectedPublisher !== "all") {
+        if (
+          prev.type === "lesson" &&
+          prev.grade === grade &&
+          prev.publisherId === selectedPublisher
+        ) {
+          return prev;
+        }
+        return {
+          type: "lesson",
+          grade,
+          publisherId: selectedPublisher,
+          lesson: "all",
+        };
+      }
+      return { type: "category", grade, category: "All" };
+    });
+  }, [grade, selectedPublisher, lessonDecks.length]);
 
   const [gameMode, setGameMode] = useState<GameMode>("pairs");
   const [stage, setStage] = useState<GameStage>("select");
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
+
+  useEffect(() => {
+    setSoundEnabled(loadSoundEnabled());
+    const onSoundSync = () => setSoundEnabled(loadSoundEnabled());
+    window.addEventListener(SOUND_SETTING_EVENT, onSoundSync);
+    return () => window.removeEventListener(SOUND_SETTING_EVENT, onSoundSync);
+  }, []);
+
+  const updateSoundEnabled = useCallback((next: boolean) => {
+    setSoundEnabled(next);
+    saveSoundEnabled(next);
+  }, []);
   const ui = useMemo(() => getGradeUiCopy(grade), [grade]);
 
   // Active round state
@@ -211,7 +287,7 @@ export default function MatchingGameModule({
     if (stage !== "playing" || gameMode !== "quiz" || bonusActive) {
       setIsQuizFullscreen(false);
       if (document.fullscreenElement) {
-        document.exitFullscreen?.().catch(() => {});
+        document.exitFullscreen?.().catch(() => { });
       }
     }
   }, [stage, gameMode, bonusActive]);
@@ -231,6 +307,7 @@ export default function MatchingGameModule({
   const [scoreRecords, setScoreRecords] = useState<ScoreRecord[]>([]);
   const [isNewHighScore, setIsNewHighScore] = useState<boolean>(false);
   const [isDeckPickerOpen, setIsDeckPickerOpen] = useState<boolean>(true);
+  const [showTopicDecks, setShowTopicDecks] = useState<boolean>(false);
   const [showRecordsModal, setShowRecordsModal] = useState<boolean>(false);
 
   useEffect(() => {
@@ -255,10 +332,10 @@ export default function MatchingGameModule({
         gameMode === "quiz"
           ? score
           : gameMode === "pairs"
-          ? roundWords.length * 20
-          : gameMode === "maze"
-          ? roundWords.length * 25
-          : score;
+            ? roundWords.length * 20
+            : gameMode === "maze"
+              ? roundWords.length * 25
+              : score;
       if (finalScore > 0) {
         const res = recordGameScore({
           gameMode,
@@ -289,19 +366,29 @@ export default function MatchingGameModule({
       const col = collections.find((c) => c.id === selectedSource.collectionId);
       return col ? `${col.emoji} ${col.name}` : "나만의 단어장";
     }
+    if (selectedSource.type === "lesson") {
+      const pubLabel = formatPublisherLabel(
+        selectedSource.grade,
+        selectedSource.publisherId
+      );
+      if (selectedSource.lesson === "all") {
+        return `📘 ${pubLabel} 전체 단원`;
+      }
+      const match = lessonDecks.find((d) => d.lesson === selectedSource.lesson);
+      const lessonLabel = match
+        ? `${match.chipLabel}${match.title ? ` · ${match.title}` : ""}`
+        : `L${selectedSource.lesson}`;
+      return `📘 ${pubLabel} ${lessonLabel}`;
+    }
     if (selectedSource.type === "category") {
       if (!selectedSource.category || selectedSource.category === "All") {
-        return selectedSource.grade === 3
-          ? "🌱 3학년 전체 필수 단어"
-          : `🎒 ${selectedSource.grade}학년 전체 단어`;
+        return `🎒 ${selectedSource.grade}학년 전체 단어`;
       }
-      const catMeta = GRADE3_CATEGORIES.find(
-        (c) => c.key === selectedSource.category
-      );
-      return `${catMeta?.emoji || "📚"} ${selectedSource.category}`;
+      const catMeta = getCategoryDisplay(selectedSource.category);
+      return `${catMeta.emoji} ${catMeta.label}`;
     }
     return "⭐ 전체 저장 단어";
-  }, [selectedSource, collections]);
+  }, [selectedSource, collections, lessonDecks]);
 
   const speakWord = useCallback(
     (text: string, e?: React.MouseEvent) => {
@@ -318,14 +405,15 @@ export default function MatchingGameModule({
   // Generate 4 options for a quiz question
   const buildQuizOptions = useCallback(
     (target: VocabWord, pool: VocabWord[]) => {
+      const fallbackPool = gradeWords.length >= 4 ? gradeWords : GRADE3_WORDS;
       const distractorsPool =
         pool.length >= 4
           ? pool.filter((w) => w.id !== target.id)
-          : GRADE3_WORDS.filter((w) => w.id !== target.id);
+          : fallbackPool.filter((w) => w.id !== target.id);
       const distractors = shuffleArray(distractorsPool).slice(0, 3);
       return shuffleArray([target, ...distractors]);
     },
-    []
+    [gradeWords]
   );
 
   // Start a new round with up to 5 words from the selected pool
@@ -340,8 +428,8 @@ export default function MatchingGameModule({
         mode === "pairs"
           ? Math.min(5, pool.length)
           : mode === "quiz"
-          ? Math.min(QUIZ_QUESTIONS, pool.length)
-          : Math.min(5, pool.length);
+            ? Math.min(QUIZ_QUESTIONS, pool.length)
+            : Math.min(5, pool.length);
       const picked = shuffleArray(pool).slice(0, count);
 
       setRoundWords(picked);
@@ -355,11 +443,11 @@ export default function MatchingGameModule({
         mode === "pairs"
           ? ui.gamePage.pairsPromptDefault
           : tGrade(
-              grade,
-              "영어 단어를 보고 알맞은 한국어 뜻을 골라보세요!",
-              "Pick the matching Korean meaning! 알맞은 뜻을 골라보세요!",
-              "Choose the correct meaning for each English word before time runs out!"
-            )
+            grade,
+            "영어 단어를 보고 알맞은 한국어 뜻을 골라보세요!",
+            "Pick the matching Korean meaning! 알맞은 뜻을 골라보세요!",
+            "Choose the correct meaning for each English word before time runs out!"
+          )
       );
       setFeedbackTone("neutral");
 
@@ -572,10 +660,10 @@ export default function MatchingGameModule({
       const eff: QuizEffect =
         outcome.questions && (outcome.mult || outcome.timeDelta)
           ? {
-              mult: outcome.mult ?? 1,
-              timeDelta: outcome.timeDelta ?? 0,
-              remaining: outcome.questions,
-            }
+            mult: outcome.mult ?? 1,
+            timeDelta: outcome.timeDelta ?? 0,
+            remaining: outcome.questions,
+          }
           : { mult: 1, timeDelta: 0, remaining: 0 };
       effectRef.current = eff;
       setActiveEffect(eff);
@@ -682,43 +770,43 @@ export default function MatchingGameModule({
       activeCard: string;
       idleCard: string;
     }[] = [
-      {
-        mode: "pairs",
-        emoji: "🔗",
-        title: ui.gamePage.modes.pairsTitle,
-        desc: ui.gamePage.modes.pairsDesc,
-        iconBg: "bg-emerald-500",
-        activeCard: "bg-emerald-50/90 border-emerald-500 ring-2 ring-emerald-200",
-        idleCard: "bg-slate-50/70 border-slate-200 hover:bg-emerald-50/40 hover:border-emerald-300",
-      },
-      {
-        mode: "quiz",
-        emoji: "🎯",
-        title: ui.gamePage.modes.quizTitle,
-        desc: ui.gamePage.modes.quizDesc,
-        iconBg: "bg-indigo-500",
-        activeCard: "bg-indigo-50/90 border-indigo-500 ring-2 ring-indigo-200",
-        idleCard: "bg-slate-50/70 border-slate-200 hover:bg-indigo-50/40 hover:border-indigo-300",
-      },
-      {
-        mode: "maze",
-        emoji: "🐥",
-        title: ui.gamePage.modes.mazeTitle,
-        desc: ui.gamePage.modes.mazeDesc,
-        iconBg: "bg-amber-500",
-        activeCard: "bg-amber-50/90 border-amber-500 ring-2 ring-amber-200",
-        idleCard: "bg-slate-50/70 border-slate-200 hover:bg-amber-50/40 hover:border-amber-300",
-      },
-      {
-        mode: "snake",
-        emoji: "🐛",
-        title: ui.gamePage.modes.snakeTitle,
-        desc: ui.gamePage.modes.snakeDesc,
-        iconBg: "bg-lime-500",
-        activeCard: "bg-lime-50/90 border-lime-500 ring-2 ring-lime-200",
-        idleCard: "bg-slate-50/70 border-slate-200 hover:bg-lime-50/40 hover:border-lime-300",
-      },
-    ];
+        {
+          mode: "pairs",
+          emoji: "🔗",
+          title: ui.gamePage.modes.pairsTitle,
+          desc: ui.gamePage.modes.pairsDesc,
+          iconBg: "bg-emerald-500",
+          activeCard: "bg-emerald-50/90 border-emerald-500 ring-2 ring-emerald-200",
+          idleCard: "bg-slate-50/70 border-slate-200 hover:bg-emerald-50/40 hover:border-emerald-300",
+        },
+        {
+          mode: "quiz",
+          emoji: "🎯",
+          title: ui.gamePage.modes.quizTitle,
+          desc: ui.gamePage.modes.quizDesc,
+          iconBg: "bg-indigo-500",
+          activeCard: "bg-indigo-50/90 border-indigo-500 ring-2 ring-indigo-200",
+          idleCard: "bg-slate-50/70 border-slate-200 hover:bg-indigo-50/40 hover:border-indigo-300",
+        },
+        {
+          mode: "maze",
+          emoji: "🐥",
+          title: ui.gamePage.modes.mazeTitle,
+          desc: ui.gamePage.modes.mazeDesc,
+          iconBg: "bg-amber-500",
+          activeCard: "bg-amber-50/90 border-amber-500 ring-2 ring-amber-200",
+          idleCard: "bg-slate-50/70 border-slate-200 hover:bg-amber-50/40 hover:border-amber-300",
+        },
+        {
+          mode: "snake",
+          emoji: "🐛",
+          title: ui.gamePage.modes.snakeTitle,
+          desc: ui.gamePage.modes.snakeDesc,
+          iconBg: "bg-lime-500",
+          activeCard: "bg-lime-50/90 border-lime-500 ring-2 ring-lime-200",
+          idleCard: "bg-slate-50/70 border-slate-200 hover:bg-lime-50/40 hover:border-lime-300",
+        },
+      ];
 
     return (
       <div className="animate-bounce-in space-y-5">
@@ -748,9 +836,8 @@ export default function MatchingGameModule({
 
         {/* 1. Collapsible Word Deck / Collection Selector (Step 1) */}
         <div
-          className={`bg-white rounded-3xl border border-amber-200/80 shadow-xs transition-all ${
-            isDeckPickerOpen ? "p-6 sm:p-8 space-y-6" : "px-6 py-4 sm:px-8"
-          }`}
+          className={`bg-white rounded-3xl border border-amber-200/80 shadow-xs transition-all ${isDeckPickerOpen ? "p-6 sm:p-8 space-y-6" : "px-6 py-4 sm:px-8"
+            }`}
         >
           <button
             type="button"
@@ -823,13 +910,12 @@ export default function MatchingGameModule({
                             setView("myset");
                           }
                         }}
-                        className={`p-3.5 rounded-2xl border-2 text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
-                          isSelected
-                            ? "bg-amber-50 border-amber-500 ring-2 ring-amber-200 shadow-xs"
-                            : hasEnoughWords
+                        className={`p-3.5 rounded-2xl border-2 text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${isSelected
+                          ? "bg-amber-50 border-amber-500 ring-2 ring-amber-200 shadow-xs"
+                          : hasEnoughWords
                             ? "bg-white border-slate-200 hover:border-amber-300 hover:bg-amber-50/40"
                             : "bg-slate-50/70 border-dashed border-slate-200 opacity-80 hover:opacity-100"
-                        }`}
+                          }`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           <div className="w-10 h-10 rounded-xl bg-amber-100/80 flex items-center justify-center text-xl shrink-0">
@@ -847,13 +933,12 @@ export default function MatchingGameModule({
                           </div>
                         </div>
                         <span
-                          className={`px-2 py-1 rounded-lg text-[11px] font-black shrink-0 ${
-                            isSelected
-                              ? "bg-amber-500 text-white"
-                              : hasEnoughWords
+                          className={`px-2 py-1 rounded-lg text-[11px] font-black shrink-0 ${isSelected
+                            ? "bg-amber-500 text-white"
+                            : hasEnoughWords
                               ? "bg-amber-100 text-amber-900"
                               : "bg-slate-200 text-slate-600"
-                          }`}
+                            }`}
                         >
                           {hasEnoughWords ? `${col.wordIds.length}` : "+추가"}
                         </span>
@@ -863,75 +948,242 @@ export default function MatchingGameModule({
                 </div>
               </div>
 
-              {/* Section B: Full Curriculum Dataset & Categories */}
-              <div className="space-y-2.5 pt-2 border-t border-amber-100">
-                <span className="text-xs font-black text-indigo-950 flex items-center gap-1.5">
-                  <span>📚</span> {ui.gamePage.curriculumDecksHeading(grade)}
-                </span>
-
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5">
-                  {/* Full Grade Dataset Card */}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleSelectDeckSource({
-                        type: "category",
-                        grade: 3,
-                        category: "All",
-                      })
-                    }
-                    className={`p-3 rounded-xl border-2 text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
-                      selectedSource.type === "category" &&
-                      selectedSource.grade === 3 &&
-                      selectedSource.category === "All"
-                        ? "bg-indigo-50 border-indigo-500 text-indigo-950 font-black ring-2 ring-indigo-200"
-                        : "bg-white border-slate-200 text-slate-700 hover:border-indigo-300"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2 truncate text-xs sm:text-sm font-bold">
-                      <span>🌈</span>
-                      <span className="truncate">{ui.gamePage.allGradeDeckLabel(grade)}</span>
+              {/* Section B: Saved Textbook Lessons & Topic Categories */}
+              <div className="space-y-3 pt-3 border-t border-amber-100">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-black text-indigo-950 flex items-center gap-1.5">
+                      <span>📘</span>
+                      <span>
+                        {lessonDecks.length > 0
+                          ? "내 교과서 단원으로 게임하기"
+                          : ui.gamePage.curriculumDecksHeading(grade)}
+                      </span>
                     </span>
-                    <span className="text-[11px] font-black px-1.5 py-0.5 rounded-md bg-indigo-100 text-indigo-800">
-                      {GRADE3_WORDS.length}
+                    <span className="px-2.5 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-sky-900 text-[11px] font-bold">
+                      {grade}학년 · {formatPublisherLabel(grade, selectedPublisher)}
                     </span>
-                  </button>
+                  </div>
 
-                  {GRADE3_CATEGORIES.map((cat) => {
-                    const count = GRADE3_WORDS.filter(
-                      (w) => w.category === cat.key
-                    ).length;
-                    const isSelected =
-                      selectedSource.type === "category" &&
-                      selectedSource.category === cat.key;
-                    return (
+                  {onOpenTextbookPicker && (
+                    <button
+                      type="button"
+                      onClick={onOpenTextbookPicker}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-sky-50 border border-sky-200 text-xs font-bold text-sky-800 cursor-pointer transition-colors"
+                    >
+                      <span>{lessonDecks.length > 0 ? "교과서 변경" : "교과서 선택"}</span>
+                      <ChevronDown size={13} />
+                    </button>
+                  )}
+                </div>
+
+                {lessonDecks.length > 0 && selectedPublisher !== "all" ? (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5">
+                      {/* Full Textbook Deck */}
                       <button
-                        key={cat.key}
                         type="button"
                         onClick={() =>
                           handleSelectDeckSource({
-                            type: "category",
-                            grade: 3,
-                            category: cat.key,
+                            type: "lesson",
+                            grade,
+                            publisherId: selectedPublisher,
+                            lesson: "all",
                           })
                         }
-                        className={`p-3 rounded-xl border-2 text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${
-                          isSelected
-                            ? "bg-indigo-50 border-indigo-500 text-indigo-950 font-black ring-2 ring-indigo-200"
-                            : "bg-white border-slate-200 text-slate-700 hover:border-indigo-300"
-                        }`}
+                        className={`p-3 rounded-xl border-2 text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${selectedSource.type === "lesson" &&
+                          selectedSource.grade === grade &&
+                          selectedSource.publisherId === selectedPublisher &&
+                          selectedSource.lesson === "all"
+                          ? "bg-sky-50 border-sky-500 text-sky-950 font-black ring-2 ring-sky-200"
+                          : "bg-white border-slate-200 text-slate-700 hover:border-sky-300"
+                          }`}
                       >
-                        <span className="flex items-center gap-1.5 truncate text-xs sm:text-sm font-bold">
-                          <span>{cat.emoji}</span>
-                          <span className="truncate">{cat.key}</span>
+                        <span className="truncate text-xs sm:text-sm font-bold">
+                          전체 단원
                         </span>
-                        <span className="text-[11px] font-black px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600">
-                          {count}
+                        <span className="text-[11px] font-black px-1.5 py-0.5 rounded-md bg-sky-100 text-sky-800 shrink-0">
+                          {textbookAllWords.length}
                         </span>
                       </button>
-                    );
-                  })}
-                </div>
+
+                      {/* Per-Lesson Decks */}
+                      {lessonDecks.map((deck) => {
+                        const hasEnough = deck.words.length >= 2;
+                        const isSelected =
+                          selectedSource.type === "lesson" &&
+                          selectedSource.grade === grade &&
+                          selectedSource.publisherId === selectedPublisher &&
+                          selectedSource.lesson === deck.lesson;
+                        return (
+                          <button
+                            key={deck.lesson}
+                            type="button"
+                            disabled={!hasEnough}
+                            title={`${deck.chipLabel} · ${deck.title}`}
+                            onClick={() =>
+                              handleSelectDeckSource({
+                                type: "lesson",
+                                grade,
+                                publisherId: selectedPublisher,
+                                lesson: deck.lesson,
+                              })
+                            }
+                            className={`p-3 rounded-xl border-2 text-left transition-all flex items-center justify-between gap-2 ${isSelected
+                              ? "bg-sky-50 border-sky-500 text-sky-950 font-black ring-2 ring-sky-200 cursor-pointer"
+                              : hasEnough
+                                ? "bg-white border-slate-200 text-slate-700 hover:border-sky-300 cursor-pointer"
+                                : "bg-slate-50 border-dashed border-slate-200 text-slate-400 opacity-70 cursor-not-allowed"
+                              }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs sm:text-sm font-bold truncate">
+                                {deck.chipLabel}
+                              </div>
+                              <div className="text-[10px] text-slate-400 truncate">
+                                {deck.title}
+                              </div>
+                            </div>
+                            <span
+                              className={`text-[11px] font-black px-1.5 py-0.5 rounded-md shrink-0 ${isSelected
+                                ? "bg-sky-500 text-white"
+                                : "bg-slate-100 text-slate-600"
+                                }`}
+                            >
+                              {deck.words.length}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Collapsible Topic Categories */}
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setShowTopicDecks((v) => !v)}
+                        className="inline-flex items-center gap-1 text-xs font-bold text-slate-500 hover:text-indigo-800 cursor-pointer"
+                      >
+                        <span>
+                          {showTopicDecks ? "주제별 단어 접기" : "주제별 단어로 고르기"}
+                        </span>
+                        {showTopicDecks ? (
+                          <ChevronUp size={13} />
+                        ) : (
+                          <ChevronDown size={13} />
+                        )}
+                      </button>
+
+                      {showTopicDecks && (
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5 mt-2.5">
+                          {gradeCategories.map((catKey) => {
+                            const cat = getCategoryDisplay(catKey);
+                            const count = gradeWords.filter(
+                              (w) => (w.category || w.theme) === catKey
+                            ).length;
+                            if (count < 2) return null;
+                            const isSelected =
+                              selectedSource.type === "category" &&
+                              selectedSource.grade === grade &&
+                              selectedSource.category === catKey;
+                            return (
+                              <button
+                                key={catKey}
+                                type="button"
+                                onClick={() =>
+                                  handleSelectDeckSource({
+                                    type: "category",
+                                    grade,
+                                    category: catKey,
+                                  })
+                                }
+                                className={`p-2.5 rounded-xl border-2 text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${isSelected
+                                  ? "bg-indigo-50 border-indigo-500 text-indigo-950 font-black ring-2 ring-indigo-200"
+                                  : "bg-white border-slate-200 text-slate-700 hover:border-indigo-300"
+                                  }`}
+                              >
+                                <span className="flex items-center gap-1.5 truncate text-xs sm:text-sm font-bold">
+                                  <span>{cat.emoji}</span>
+                                  <span className="truncate">{cat.label}</span>
+                                </span>
+                                <span className="text-[11px] font-black px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 shrink-0">
+                                  {count}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5">
+                    {/* Full Active Grade Dataset Card */}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleSelectDeckSource({
+                          type: "category",
+                          grade,
+                          category: "All",
+                        })
+                      }
+                      className={`p-3 rounded-xl border-2 text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${selectedSource.type === "category" &&
+                        selectedSource.grade === grade &&
+                        selectedSource.category === "All"
+                        ? "bg-indigo-50 border-indigo-500 text-indigo-950 font-black ring-2 ring-indigo-200"
+                        : "bg-white border-slate-200 text-slate-700 hover:border-indigo-300"
+                        }`}
+                    >
+                      <span className="flex items-center gap-2 truncate text-xs sm:text-sm font-bold">
+                        <span>🌈</span>
+                        <span className="truncate">
+                          {ui.gamePage.allGradeDeckLabel(grade)}
+                        </span>
+                      </span>
+                      <span className="text-[11px] font-black px-1.5 py-0.5 rounded-md bg-indigo-100 text-indigo-800 shrink-0">
+                        {gradeWords.length}
+                      </span>
+                    </button>
+
+                    {gradeCategories.map((catKey) => {
+                      const cat = getCategoryDisplay(catKey);
+                      const count = gradeWords.filter(
+                        (w) => (w.category || w.theme) === catKey
+                      ).length;
+                      if (count < 2) return null;
+                      const isSelected =
+                        selectedSource.type === "category" &&
+                        selectedSource.grade === grade &&
+                        selectedSource.category === catKey;
+                      return (
+                        <button
+                          key={catKey}
+                          type="button"
+                          onClick={() =>
+                            handleSelectDeckSource({
+                              type: "category",
+                              grade,
+                              category: catKey,
+                            })
+                          }
+                          className={`p-3 rounded-xl border-2 text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${isSelected
+                            ? "bg-indigo-50 border-indigo-500 text-indigo-950 font-black ring-2 ring-indigo-200"
+                            : "bg-white border-slate-200 text-slate-700 hover:border-indigo-300"
+                            }`}
+                        >
+                          <span className="flex items-center gap-1.5 truncate text-xs sm:text-sm font-bold">
+                            <span>{cat.emoji}</span>
+                            <span className="truncate">{cat.label}</span>
+                          </span>
+                          <span className="text-[11px] font-black px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 shrink-0">
+                            {count}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -962,9 +1214,8 @@ export default function MatchingGameModule({
                   key={card.mode}
                   type="button"
                   onClick={() => handleLaunchGame(card.mode)}
-                  className={`p-5 rounded-2xl border-2 text-left transition-all hover:-translate-y-0.5 hover:shadow-md active:scale-98 flex items-center gap-3.5 cursor-pointer ${
-                    gameMode === card.mode ? card.activeCard : card.idleCard
-                  }`}
+                  className={`p-5 rounded-2xl border-2 text-left transition-all hover:-translate-y-0.5 hover:shadow-md active:scale-98 flex items-center gap-3.5 cursor-pointer ${gameMode === card.mode ? card.activeCard : card.idleCard
+                    }`}
                 >
                   <div
                     className={`w-12 h-12 rounded-xl ${card.iconBg} text-white flex items-center justify-center text-2xl shrink-0`}
@@ -1132,10 +1383,10 @@ export default function MatchingGameModule({
       gameMode === "quiz"
         ? score
         : gameMode === "pairs"
-        ? roundWords.length * 20
-        : gameMode === "maze"
-        ? roundWords.length * 25
-        : score;
+          ? roundWords.length * 20
+          : gameMode === "maze"
+            ? roundWords.length * 25
+            : score;
 
     return (
       <div className="animate-bounce-in max-w-2xl mx-auto space-y-6">
@@ -1310,11 +1561,10 @@ export default function MatchingGameModule({
                 setGameMode("pairs");
                 startNewRound(selectedSource, "pairs");
               }}
-              className={`h-10 px-3.5 sm:px-4 rounded-xl text-sm sm:text-base lg:text-lg whitespace-nowrap cursor-pointer transition-all ${
-                gameMode === "pairs"
-                  ? "bg-white text-emerald-800 shadow-xs font-black"
-                  : "text-slate-600 font-bold hover:text-slate-900"
-              }`}
+              className={`h-10 px-3.5 sm:px-4 rounded-xl text-sm sm:text-base lg:text-lg whitespace-nowrap cursor-pointer transition-all ${gameMode === "pairs"
+                ? "bg-white text-emerald-800 shadow-xs font-black"
+                : "text-slate-600 font-bold hover:text-slate-900"
+                }`}
             >
               {ui.gamePage.quickTabs.pairs}
             </button>
@@ -1323,11 +1573,10 @@ export default function MatchingGameModule({
                 setGameMode("quiz");
                 startNewRound(selectedSource, "quiz");
               }}
-              className={`h-10 px-3.5 sm:px-4 rounded-xl text-sm sm:text-base lg:text-lg whitespace-nowrap cursor-pointer transition-all ${
-                gameMode === "quiz"
-                  ? "bg-white text-indigo-800 shadow-xs font-black"
-                  : "text-slate-600 font-bold hover:text-slate-900"
-              }`}
+              className={`h-10 px-3.5 sm:px-4 rounded-xl text-sm sm:text-base lg:text-lg whitespace-nowrap cursor-pointer transition-all ${gameMode === "quiz"
+                ? "bg-white text-indigo-800 shadow-xs font-black"
+                : "text-slate-600 font-bold hover:text-slate-900"
+                }`}
             >
               {ui.gamePage.quickTabs.quiz}
             </button>
@@ -1336,11 +1585,10 @@ export default function MatchingGameModule({
                 setGameMode("maze");
                 startNewRound(selectedSource, "maze");
               }}
-              className={`h-10 px-3.5 sm:px-4 rounded-xl text-sm sm:text-base lg:text-lg whitespace-nowrap cursor-pointer transition-all ${
-                gameMode === "maze"
-                  ? "bg-white text-amber-800 shadow-xs font-black"
-                  : "text-slate-600 font-bold hover:text-slate-900"
-              }`}
+              className={`h-10 px-3.5 sm:px-4 rounded-xl text-sm sm:text-base lg:text-lg whitespace-nowrap cursor-pointer transition-all ${gameMode === "maze"
+                ? "bg-white text-amber-800 shadow-xs font-black"
+                : "text-slate-600 font-bold hover:text-slate-900"
+                }`}
             >
               {ui.gamePage.quickTabs.maze}
             </button>
@@ -1349,23 +1597,21 @@ export default function MatchingGameModule({
                 setGameMode("snake");
                 startNewRound(selectedSource, "snake");
               }}
-              className={`h-10 px-3.5 sm:px-4 rounded-xl text-sm sm:text-base lg:text-lg whitespace-nowrap cursor-pointer transition-all ${
-                gameMode === "snake"
-                  ? "bg-white text-emerald-800 shadow-xs font-black"
-                  : "text-slate-600 font-bold hover:text-slate-900"
-              }`}
+              className={`h-10 px-3.5 sm:px-4 rounded-xl text-sm sm:text-base lg:text-lg whitespace-nowrap cursor-pointer transition-all ${gameMode === "snake"
+                ? "bg-white text-emerald-800 shadow-xs font-black"
+                : "text-slate-600 font-bold hover:text-slate-900"
+                }`}
             >
               {ui.gamePage.quickTabs.snake}
             </button>
           </div>
 
           <button
-            onClick={() => setSoundEnabled((s) => !s)}
-            className={`h-11 px-4 rounded-xl border-2 text-sm sm:text-base lg:text-lg font-bold flex items-center gap-2 whitespace-nowrap cursor-pointer transition-colors ${
-              soundEnabled
-                ? "bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100"
-                : "bg-slate-100 text-slate-600 border-slate-300 hover:bg-slate-200"
-            }`}
+            onClick={() => updateSoundEnabled(!soundEnabled)}
+            className={`h-11 px-4 rounded-xl border-2 text-sm sm:text-base lg:text-lg font-bold flex items-center gap-2 whitespace-nowrap cursor-pointer transition-colors ${soundEnabled
+              ? "bg-indigo-50 text-indigo-800 border-indigo-200 hover:bg-indigo-100"
+              : "bg-slate-100 text-slate-600 border-slate-300 hover:bg-slate-200"
+              }`}
             title="단어 소리 켜기 / 끄기 (스스로 풀기)"
           >
             {soundEnabled ? <Volume2 size={18} /> : <VolumeX size={18} />}
@@ -1391,13 +1637,12 @@ export default function MatchingGameModule({
         <div className="bg-white px-5 sm:px-6 py-4 rounded-3xl border-2 border-amber-200/80 shadow-xs space-y-3">
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div
-              className={`text-sm sm:text-base lg:text-lg font-black px-4 py-2 rounded-xl border-2 transition-all ${
-                feedbackTone === "success"
-                  ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                  : feedbackTone === "retry"
+              className={`text-sm sm:text-base lg:text-lg font-black px-4 py-2 rounded-xl border-2 transition-all ${feedbackTone === "success"
+                ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                : feedbackTone === "retry"
                   ? "bg-amber-50 text-amber-900 border-amber-300"
                   : "bg-slate-50 text-slate-700 border-slate-200"
-              }`}
+                }`}
             >
               {feedbackMsg}
             </div>
@@ -1437,17 +1682,17 @@ export default function MatchingGameModule({
               <span>
                 {gameMode === "pairs"
                   ? tGrade(
-                      grade,
-                      "단어 짝맞추기 게임 방법",
-                      "How to Play Pair Match · 게임 방법",
-                      "How to Play Pair Match"
-                    )
+                    grade,
+                    "단어 짝맞추기 게임 방법",
+                    "How to Play Pair Match · 게임 방법",
+                    "How to Play Pair Match"
+                  )
                   : tGrade(
-                      grade,
-                      "4지선다 퀴즈쇼 게임 방법",
-                      "How to Play Quiz Show · 게임 방법",
-                      "How to Play 4-Choice Quiz Show"
-                    )}
+                    grade,
+                    "4지선다 퀴즈쇼 게임 방법",
+                    "How to Play Quiz Show · 게임 방법",
+                    "How to Play 4-Choice Quiz Show"
+                  )}
               </span>
             </h3>
             <button
@@ -1553,27 +1798,26 @@ export default function MatchingGameModule({
                 setShowHowToPlay(false);
                 if (!roundStarted) setRoundStarted(true);
               }}
-              className={`modu-tactile-btn h-12 px-8 rounded-2xl bg-gradient-to-r ${
-                gameMode === "pairs"
-                  ? "from-emerald-500 to-teal-500"
-                  : "from-indigo-500 to-violet-500"
-              } text-white text-base sm:text-lg flex items-center gap-2 cursor-pointer shadow-md`}
+              className={`modu-tactile-btn h-12 px-8 rounded-2xl bg-gradient-to-r ${gameMode === "pairs"
+                ? "from-emerald-500 to-teal-500"
+                : "from-indigo-500 to-violet-500"
+                } text-white text-base sm:text-lg flex items-center gap-2 cursor-pointer shadow-md`}
             >
               <Play size={18} fill="white" />
               <span>
                 {!roundStarted
                   ? tGrade(
-                      grade,
-                      "알겠어요! 게임 시작!",
-                      "Got it! Start · 시작!",
-                      "Got It! Start Game"
-                    )
+                    grade,
+                    "알겠어요! 게임 시작!",
+                    "Got it! Start · 시작!",
+                    "Got It! Start Game"
+                  )
                   : tGrade(
-                      grade,
-                      "계속하기",
-                      "Resume · 계속하기",
-                      "Resume Game"
-                    )}
+                    grade,
+                    "계속하기",
+                    "Resume · 계속하기",
+                    "Resume Game"
+                  )}
               </span>
             </button>
           </div>
@@ -1603,27 +1847,26 @@ export default function MatchingGameModule({
           <p className="text-sm sm:text-base text-slate-600 max-w-md">
             {gameMode === "pairs"
               ? tGrade(
-                  grade,
-                  "영어 단어 카드를 끌어서 알맞은 한국어 뜻 카드 위에 놓아 보세요! (반대로도 가능해요)",
-                  "Drag an English card onto its Korean meaning — or vice versa! 카드를 끌어다 짝을 맞춰 보세요!",
-                  "Drag an English card onto its matching Korean meaning (or vice versa)!"
-                )
+                grade,
+                "영어 단어 카드를 끌어서 알맞은 한국어 뜻 카드 위에 놓아 보세요! (반대로도 가능해요)",
+                "Drag an English card onto its Korean meaning — or vice versa! 카드를 끌어다 짝을 맞춰 보세요!",
+                "Drag an English card onto its matching Korean meaning (or vice versa)!"
+              )
               : tGrade(
-                  grade,
-                  "제한 시간 안에 영어 단어의 뜻을 골라요! 4문제마다 🎪 보너스 컵 게임도 나와요!",
-                  "Pick the right meaning before time runs out! Unlock the 🎪 Bonus Cup Game every 4 questions!",
-                  "Choose the right meaning before time runs out — plus a 🎪 Bonus Cup Game every 4 questions!"
-                )}
+                grade,
+                "제한 시간 안에 영어 단어의 뜻을 골라요! 4문제마다 🎪 보너스 컵 게임도 나와요!",
+                "Pick the right meaning before time runs out! Unlock the 🎪 Bonus Cup Game every 4 questions!",
+                "Choose the right meaning before time runs out — plus a 🎪 Bonus Cup Game every 4 questions!"
+              )}
           </p>
           <div className="flex items-center justify-center gap-3 flex-wrap pt-1">
             <button
               type="button"
               onClick={() => setRoundStarted(true)}
-              className={`modu-tactile-btn h-12 px-8 rounded-2xl bg-gradient-to-r ${
-                gameMode === "pairs"
-                  ? "from-emerald-500 to-teal-500"
-                  : "from-indigo-500 to-violet-500"
-              } text-white text-base sm:text-lg flex items-center gap-2 cursor-pointer shadow-[0_8px_18px_-6px_rgba(30,41,59,0.35)]`}
+              className={`modu-tactile-btn h-12 px-8 rounded-2xl bg-gradient-to-r ${gameMode === "pairs"
+                ? "from-emerald-500 to-teal-500"
+                : "from-indigo-500 to-violet-500"
+                } text-white text-base sm:text-lg flex items-center gap-2 cursor-pointer shadow-[0_8px_18px_-6px_rgba(30,41,59,0.35)]`}
             >
               <Play size={18} fill="white" />
               <span>
@@ -1706,19 +1949,18 @@ export default function MatchingGameModule({
                   onTouchStart={(e) => handleTouchStart(e, "left", w.id)}
                   onTouchMove={handleTouchMove}
                   onTouchEnd={handleTouchEnd}
-                  className={`p-4 sm:p-5 rounded-2xl border-2 transition-all flex items-center justify-between gap-3 select-none min-h-[76px] ${
-                    isMatched
-                      ? "bg-emerald-50/90 border-emerald-300 text-emerald-900 opacity-75 cursor-default"
-                      : isMismatch
+                  className={`p-4 sm:p-5 rounded-2xl border-2 transition-all flex items-center justify-between gap-3 select-none min-h-[76px] ${isMatched
+                    ? "bg-emerald-50/90 border-emerald-300 text-emerald-900 opacity-75 cursor-default"
+                    : isMismatch
                       ? "bg-amber-50 border-amber-400 text-amber-950 scale-[0.98]"
                       : isDropHover
-                      ? "bg-indigo-50 border-indigo-500 text-indigo-950 shadow-md ring-2 ring-indigo-300 scale-[1.02]"
-                      : isDraggingThis
-                      ? "bg-indigo-50/70 border-indigo-400 opacity-60 scale-[0.98] cursor-grabbing touch-none"
-                      : canDropHere
-                      ? "bg-sky-50/40 border-dashed border-sky-400 text-slate-800"
-                      : "bg-white border-amber-200/80 hover:border-indigo-300 hover:bg-indigo-50/20 text-slate-800 shadow-2xs cursor-grab touch-none"
-                  }`}
+                        ? "bg-indigo-50 border-indigo-500 text-indigo-950 shadow-md ring-2 ring-indigo-300 scale-[1.02]"
+                        : isDraggingThis
+                          ? "bg-indigo-50/70 border-indigo-400 opacity-60 scale-[0.98] cursor-grabbing touch-none"
+                          : canDropHere
+                            ? "bg-sky-50/40 border-dashed border-sky-400 text-slate-800"
+                            : "bg-white border-amber-200/80 hover:border-indigo-300 hover:bg-indigo-50/20 text-slate-800 shadow-2xs cursor-grab touch-none"
+                    }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     {!isMatched && (
@@ -1820,19 +2062,18 @@ export default function MatchingGameModule({
                   onTouchStart={(e) => handleTouchStart(e, "right", w.id)}
                   onTouchMove={handleTouchMove}
                   onTouchEnd={handleTouchEnd}
-                  className={`w-full p-4 sm:p-5 rounded-2xl border-2 transition-all flex items-center justify-between gap-3 text-left select-none min-h-[76px] ${
-                    isMatched
-                      ? "bg-emerald-50/90 border-emerald-300 text-emerald-900 opacity-75 cursor-default"
-                      : isMismatch
+                  className={`w-full p-4 sm:p-5 rounded-2xl border-2 transition-all flex items-center justify-between gap-3 text-left select-none min-h-[76px] ${isMatched
+                    ? "bg-emerald-50/90 border-emerald-300 text-emerald-900 opacity-75 cursor-default"
+                    : isMismatch
                       ? "bg-amber-50 border-amber-400 text-amber-950 scale-[0.98]"
                       : isDropHover
-                      ? "bg-indigo-50 border-indigo-500 text-indigo-950 shadow-md ring-2 ring-indigo-300 scale-[1.02]"
-                      : isDraggingThis
-                      ? "bg-indigo-50/70 border-indigo-400 opacity-60 scale-[0.98] cursor-grabbing touch-none"
-                      : canDropHere
-                      ? "bg-sky-50/40 border-dashed border-sky-400 text-slate-800"
-                      : "bg-white border-amber-200/80 hover:border-indigo-300 hover:bg-indigo-50/20 text-slate-800 shadow-2xs cursor-grab touch-none"
-                  }`}
+                        ? "bg-indigo-50 border-indigo-500 text-indigo-950 shadow-md ring-2 ring-indigo-300 scale-[1.02]"
+                        : isDraggingThis
+                          ? "bg-indigo-50/70 border-indigo-400 opacity-60 scale-[0.98] cursor-grabbing touch-none"
+                          : canDropHere
+                            ? "bg-sky-50/40 border-dashed border-sky-400 text-slate-800"
+                            : "bg-white border-amber-200/80 hover:border-indigo-300 hover:bg-indigo-50/20 text-slate-800 shadow-2xs cursor-grab touch-none"
+                    }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     {!isMatched && (
@@ -1856,13 +2097,12 @@ export default function MatchingGameModule({
                     </span>
                   ) : (
                     <span
-                      className={`w-7 h-7 rounded-lg border-2 shrink-0 ${
-                        isDropHover
-                          ? "border-indigo-500 bg-indigo-500"
-                          : canDropHere
+                      className={`w-7 h-7 rounded-lg border-2 shrink-0 ${isDropHover
+                        ? "border-indigo-500 bg-indigo-500"
+                        : canDropHere
                           ? "border-sky-400 bg-sky-100/70 border-dashed"
                           : "border-slate-200 bg-slate-50"
-                      }`}
+                        }`}
                     />
                   )}
                 </div>
@@ -1878,7 +2118,7 @@ export default function MatchingGameModule({
           grade={grade}
           voiceGender={voiceGender}
           soundEnabled={soundEnabled}
-          onToggleSound={setSoundEnabled}
+          onToggleSound={updateSoundEnabled}
           onExit={() => setStage("select")}
         />
       ) : gameMode === "maze" ? (
@@ -1890,7 +2130,7 @@ export default function MatchingGameModule({
           grade={grade}
           voiceGender={voiceGender}
           soundEnabled={soundEnabled}
-          onToggleSound={setSoundEnabled}
+          onToggleSound={updateSoundEnabled}
           onProgress={(cleared, msg) => {
             setMatchedIds(new Set(roundWords.slice(0, cleared).map((w) => w.id)));
             setFeedbackMsg(msg);
@@ -1917,24 +2157,22 @@ export default function MatchingGameModule({
             }
           >
             <div
-              className={`bg-white rounded-3xl border-2 border-amber-200/90 shadow-xs flex flex-col justify-between w-full ${
-                isQuizFullscreen
-                  ? "max-w-6xl p-6 sm:p-12 space-y-8 min-h-[82vh]"
-                  : "p-6 sm:p-10 lg:p-12 space-y-8"
-              }`}
+              className={`bg-white rounded-3xl border-2 border-amber-200/90 shadow-xs flex flex-col justify-between w-full ${isQuizFullscreen
+                ? "max-w-6xl p-6 sm:p-12 space-y-8 min-h-[82vh]"
+                : "p-6 sm:p-10 lg:p-12 space-y-8"
+                }`}
             >
               {/* Arcade HUD: streak + score + timer + fullscreen */}
               <div className="space-y-4">
                 <div className="flex items-center justify-between gap-3 flex-wrap">
                   <span
                     key={streak}
-                    className={`px-4 py-2 rounded-2xl text-base sm:text-lg border-2 animate-bounce-in ${
-                      streak >= 3
-                        ? "bg-orange-100 text-orange-700 border-orange-300"
-                        : streak >= 2
+                    className={`px-4 py-2 rounded-2xl text-base sm:text-lg border-2 animate-bounce-in ${streak >= 3
+                      ? "bg-orange-100 text-orange-700 border-orange-300"
+                      : streak >= 2
                         ? "bg-amber-100 text-amber-800 border-amber-300"
                         : "bg-slate-50 text-slate-600 border-slate-200"
-                    }`}
+                      }`}
                   >
                     {streak >= 2 ? `${streak} in a row! 🔥` : "🔥 연속 정답 도전!"}
                   </span>
@@ -1944,11 +2182,10 @@ export default function MatchingGameModule({
                       ⭐ {score}점
                     </span>
                     <span
-                      className={`px-4 py-2 rounded-2xl text-base sm:text-lg border-2 ${
-                        timeLeft <= 4 && !quizAnsweredCorrect
-                          ? "bg-rose-50 text-rose-700 border-rose-300"
-                          : "bg-sky-50 text-sky-800 border-sky-200"
-                      }`}
+                      className={`px-4 py-2 rounded-2xl text-base sm:text-lg border-2 ${timeLeft <= 4 && !quizAnsweredCorrect
+                        ? "bg-rose-50 text-rose-700 border-rose-300"
+                        : "bg-sky-50 text-sky-800 border-sky-200"
+                        }`}
                     >
                       ⏱ {Math.ceil(timeLeft)}초
                     </span>
@@ -1976,11 +2213,10 @@ export default function MatchingGameModule({
                     )}
                     {activeEffect.timeDelta !== 0 && (
                       <span
-                        className={`px-3.5 py-1 rounded-full border animate-bounce-in ${
-                          activeEffect.timeDelta > 0
-                            ? "bg-sky-100 text-sky-800 border-sky-300"
-                            : "bg-rose-100 text-rose-800 border-rose-300"
-                        }`}
+                        className={`px-3.5 py-1 rounded-full border animate-bounce-in ${activeEffect.timeDelta > 0
+                          ? "bg-sky-100 text-sky-800 border-sky-300"
+                          : "bg-rose-100 text-rose-800 border-rose-300"
+                          }`}
                       >
                         {activeEffect.timeDelta > 0 ? "⏳ 시간 +" : "⚡ 시간 -"}
                         {Math.abs(activeEffect.timeDelta)}초
@@ -1993,11 +2229,10 @@ export default function MatchingGameModule({
                 )}
                 <div className="w-full h-5 bg-slate-100 rounded-full overflow-hidden border border-slate-200">
                   <div
-                    className={`h-full rounded-full transition-all duration-100 ease-linear ${
-                      timeLeft <= 4
-                        ? "bg-gradient-to-r from-rose-400 to-red-400"
-                        : "bg-gradient-to-r from-emerald-400 via-teal-400 to-sky-400"
-                    }`}
+                    className={`h-full rounded-full transition-all duration-100 ease-linear ${timeLeft <= 4
+                      ? "bg-gradient-to-r from-rose-400 to-red-400"
+                      : "bg-gradient-to-r from-emerald-400 via-teal-400 to-sky-400"
+                      }`}
                     style={{ width: `${(timeLeft / quizMaxTime) * 100}%` }}
                   />
                 </div>
@@ -2024,7 +2259,7 @@ export default function MatchingGameModule({
                     onClick={() =>
                       speakWord(
                         roundWords[quizIndex].word ||
-                          roundWords[quizIndex].english
+                        roundWords[quizIndex].english
                       )
                     }
                     className="w-12 h-12 rounded-2xl bg-blue-50 hover:bg-blue-100 text-blue-600 border-2 border-blue-200 flex items-center justify-center cursor-pointer"
@@ -2048,13 +2283,12 @@ export default function MatchingGameModule({
                       key={opt.id}
                       type="button"
                       onClick={() => handleQuizOptionClick(opt)}
-                      className={`p-5 sm:p-7 min-h-[82px] sm:min-h-[96px] rounded-2xl border-2 font-black transition-all flex items-center justify-between gap-3 cursor-pointer ${
-                        showSuccess
-                          ? "bg-emerald-500 text-white border-emerald-500 shadow-md scale-[1.02]"
-                          : showRetry
+                      className={`p-5 sm:p-7 min-h-[82px] sm:min-h-[96px] rounded-2xl border-2 font-black transition-all flex items-center justify-between gap-3 cursor-pointer ${showSuccess
+                        ? "bg-emerald-500 text-white border-emerald-500 shadow-md scale-[1.02]"
+                        : showRetry
                           ? "bg-amber-50 text-amber-900 border-amber-400"
                           : "bg-slate-50/70 hover:bg-indigo-50/60 text-slate-800 border-slate-200 hover:border-indigo-300"
-                      }`}
+                        }`}
                     >
                       <span
                         className="font-korean text-xl sm:text-2xl lg:text-3xl"

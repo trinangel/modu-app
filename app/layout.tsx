@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "MODU — 어떤 교과서든 모두 모였다! 재미있는 영단어 어드벤처",
+  title: "MODU — 초등 영어 어드벤처",
   description:
     "Play Together, Learn Together, MODU — 어떤 교과서든 모두 모였다! 재미있는 영단어 어드벤처",
 };
