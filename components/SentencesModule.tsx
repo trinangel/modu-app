@@ -1,10 +1,14 @@
 "use client";
 
-import { useState, useCallback, useMemo, useEffect } from "react";
+import { useState, useCallback, useMemo, useEffect, useRef } from "react";
 import {
   Volume2,
   ChevronDown,
   ChevronUp,
+  ChevronLeft,
+  ChevronRight,
+  LayoutGrid,
+  Layers,
   MessageCircle,
   RotateCcw,
   BookOpen,
@@ -71,12 +75,40 @@ import {
   getSubPatternsForGrade4GrammarLesson,
   getSubPatternsForGrade5GrammarLesson,
   getSubPatternsForGrade6GrammarLesson,
+  splitKoreanTranslation,
   translateTextbookExpression,
   type SubPatternPractice,
 } from "@/lib/sentencePracticeUi";
 import { getGradeUiCopy, tGrade } from "@/utils/gradeLanguage";
 import QuickTipCard from "@/components/QuickTipCard";
-import { getQuickTipsForLesson } from "@/data/lessonQuickTips";
+import ListenFirstToggle from "@/components/ListenFirstToggle";
+import { useListenFirst } from "@/lib/listenFirst";
+import DigitalClockWidget from "@/components/DigitalClockWidget";
+import { EmojiOrFlag } from "@/components/FlagIcon";
+import {
+  getQuickTipsForLesson,
+  type LessonQuickTip,
+} from "@/data/lessonQuickTips";
+import { useAnimalBuddy, type BuddyMood } from "@/components/AnimalBuddy";
+import {
+  MicroSessionBar,
+  MicroSetCelebrationCard,
+} from "@/components/MicroSessionBar";
+import {
+  chunkIntoMicroSets,
+  MICRO_PRAISE_POOL,
+  MICRO_RETRY_POOL,
+  pickNonRepeating,
+  pickSetCheer,
+} from "@/lib/microSession";
+import { playChime } from "@/lib/soundChimes";
+import {
+  formatTimeEnglish,
+  formatTimeKoreanParts,
+  isSameClockTime,
+  parsePresetTime,
+  type ClockTime,
+} from "@/lib/clockTime";
 
 const UNIFIED_PUBLISHER_STORAGE_KEY = "modu-textbook-publisher";
 const UNIFIED_LESSON_STORAGE_PREFIX = "modu-textbook-lesson-g";
@@ -89,6 +121,7 @@ interface Props {
   selectedPublisher?: PublisherId | "all";
   onOpenTextbookPicker?: () => void;
   onSelectPublisher?: (pub: PublisherId | "all") => void;
+  studentNickname?: string | null;
 }
 
 interface SentenceTheme {
@@ -229,6 +262,7 @@ export default function SentencesModule({
   selectedPublisher: selectedPublisherProp,
   onOpenTextbookPicker,
   onSelectPublisher,
+  studentNickname = null,
 }: Props) {
   const ui = useMemo(() => getGradeUiCopy(grade), [grade]);
   const theme = GRADE_SENTENCE_THEMES[grade] ?? GRADE_SENTENCE_THEMES[3];
@@ -281,7 +315,41 @@ export default function SentencesModule({
   const [selectedSlots, setSelectedSlots] = useState<
     Record<string, string | null>
   >({});
+  const [clockTimes, setClockTimes] = useState<Record<string, ClockTime>>({});
+  const [clockMinuteSteps, setClockMinuteSteps] = useState<Record<string, 1 | 5>>({});
   const [activeSpeech, setActiveSpeech] = useState<string | null>(null);
+  const [listenFirst] = useListenFirst();
+  const [revealedCards, setRevealedCards] = useState<Set<string>>(new Set());
+  useEffect(() => {
+    setRevealedCards(new Set());
+  }, [listenFirst]);
+
+  // Day 4 micro-session & AnimalBuddy companion state (Sentence Patterns)
+  const [layoutMode, setLayoutMode] = useState<"session" | "all">("all");
+  const { animal: buddyAnimal, swap: swapBuddy, canSwap: canSwapBuddy } =
+    useAnimalBuddy(studentNickname);
+  const [sessionSetIndex, setSessionSetIndex] = useState<number>(0);
+  const [sessionSlotIndex, setSessionSlotIndex] = useState<number>(0);
+  const [sessionStamped, setSessionStamped] = useState<boolean[]>([]);
+  const [sessionSetCompleted, setSessionSetCompleted] = useState<boolean>(false);
+  const [sessionShowConfetti, setSessionShowConfetti] = useState<boolean>(false);
+  const [sessionCheer, setSessionCheer] = useState<string>("");
+  const [buddyReaction, setBuddyReaction] = useState<"idle" | "happy" | "retry">("idle");
+  const [buddyBubble, setBuddyBubble] = useState<string | null>(null);
+  const [buddyBubbleKey, setBuddyBubbleKey] = useState<number>(0);
+  const [openSessionRef, setOpenSessionRef] = useState<boolean>(false);
+  const lastPraiseRef = useRef<string | null>(null);
+  const lastRetryRef = useRef<string | null>(null);
+  const lastCheerRef = useRef<string | null>(null);
+  const reactionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const confettiTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
+      if (confettiTimerRef.current) clearTimeout(confettiTimerRef.current);
+    };
+  }, []);
 
   const hasGrammarSection = grade === 4 || grade === 5 || grade === 6;
   const activePublishers = useMemo(
@@ -289,9 +357,53 @@ export default function SentencesModule({
     [grade]
   );
 
+  const urlReadyRef = useRef(false);
+  const prevGradeRef = useRef<Grade>(grade);
+
+  // Restore sectionMode (patterns | grammar) and explicit study view from URL on mount
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const mode = params.get("mode");
+    const viewParam = params.get("view");
+    if (mode === "grammar" && (grade === 4 || grade === 5 || grade === 6)) {
+      setSectionMode("grammar");
+    } else if (mode === "patterns") {
+      setSectionMode("patterns");
+    }
+    if (viewParam === "session" || viewParam === "study") {
+      setLayoutMode("session");
+    } else {
+      setLayoutMode("all");
+    }
+    urlReadyRef.current = true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Persist sectionMode and explicit study view in URL query params via replaceState
+  useEffect(() => {
+    if (!urlReadyRef.current || typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("tab") !== "sentences") return;
+    if (hasGrammarSection) {
+      url.searchParams.set("mode", sectionMode);
+    } else {
+      url.searchParams.delete("mode");
+    }
+    if ((!hasGrammarSection || sectionMode === "patterns") && layoutMode === "session") {
+      url.searchParams.set("view", "session");
+    } else {
+      url.searchParams.delete("view");
+    }
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  }, [sectionMode, hasGrammarSection, layoutMode]);
+
   // Hydrate unified textbook publisher & per-grade lesson preference cleanly after mount
   useEffect(() => {
-    setSectionMode("patterns");
+    if (prevGradeRef.current !== grade) {
+      prevGradeRef.current = grade;
+      if (grade < 4) setSectionMode("patterns");
+    }
     setGrammarCategory("all");
     setShowTipPopover(false);
     setPreviewAllLessonTips(false);
@@ -485,15 +597,19 @@ export default function SentencesModule({
     return map;
   }, [grade, gradePatterns]);
 
-  const speak = useCallback((text: string, id: string) => {
-    setActiveSpeech(id);
-    speakText(text, {
-      rate: 0.85,
-      isPatternSentence: true,
-      onEnd: () => setActiveSpeech(null),
-      onError: () => setActiveSpeech(null),
-    });
-  }, []);
+  const speak = useCallback(
+    (text: string, id: string, opts?: { preferBrowserTts?: boolean }) => {
+      setActiveSpeech(id);
+      speakText(text, {
+        rate: 0.85,
+        isPatternSentence: !opts?.preferBrowserTts,
+        preferBrowserTts: opts?.preferBrowserTts,
+        onEnd: () => setActiveSpeech(null),
+        onError: () => setActiveSpeech(null),
+      });
+    },
+    []
+  );
 
   const speakWord = useCallback((text: string, id: string) => {
     setActiveSpeech(id);
@@ -563,6 +679,10 @@ export default function SentencesModule({
     slotMap,
     setSlotMap,
     speechPrefix,
+    tipNode,
+    onSlotSelect,
+    onSlotClear,
+    focusDisplay = false,
   }: {
     cardId: string;
     sub: SubPatternPractice;
@@ -572,24 +692,81 @@ export default function SentencesModule({
       React.SetStateAction<Record<string, string | null>>
     >;
     speechPrefix: string;
+    tipNode?: React.ReactNode;
+    onSlotSelect?: () => void;
+    onSlotClear?: () => void;
+    focusDisplay?: boolean;
   }) => {
     const defaultOptId = resolveDefaultOptionForSub(sub, defaultMatch);
     const activeOptId =
       slotMap[cardId] !== undefined ? slotMap[cardId] : defaultOptId;
     const activeOption =
       sub.options.find((o) => o.id === activeOptId) ?? null;
-    const spoken = activeOption
+
+    // Interactive digital clock widget for Grades 4 & 5 time-telling cards
+    const isClockCard =
+      (grade === 4 || grade === 5) &&
+      (sub.id === "its-clock" || sub.id === "g5-routine-at");
+    const clockKind: "its" | "routine" =
+      sub.id === "g5-routine-at" ? "routine" : "its";
+    const isCustomClockActive = isClockCard && activeOptId === "__clock__";
+    const activeClockTime: ClockTime =
+      clockTimes[cardId] ??
+      parsePresetTime(activeOption?.english ?? sub.options[0]?.english ?? "") ?? {
+        hour: 8,
+        minute: 20,
+      };
+    const activeMinuteStep: 1 | 5 =
+      grade === 5 ? clockMinuteSteps[cardId] ?? 5 : 5;
+
+    const slotDisplayText = isCustomClockActive
+      ? formatTimeEnglish(activeClockTime.hour, activeClockTime.minute)
+      : activeOption
+      ? activeOption.english
+      : null;
+    const koreanParts = isCustomClockActive
+      ? formatTimeKoreanParts(activeClockTime.hour, activeClockTime.minute, clockKind)
+      : splitKoreanTranslation(sub, activeOption);
+
+    const spoken = isCustomClockActive
+      ? sub.templateEn.replace(
+          "{slot}",
+          formatTimeEnglish(activeClockTime.hour, activeClockTime.minute)
+        )
+      : activeOption
       ? sub.templateEn.replace("{slot}", activeOption.english)
       : sub.templateEn.replace("{slot}", sub.options[0]?.english ?? "");
     const speechId = `${speechPrefix}-${cardId}`;
     const isSpeaking = activeSpeech === speechId;
     const parts = sub.templateEn.split("{slot}");
+    const beforeSlot = (parts[0] ?? "").trimEnd();
+    const afterRaw = parts[1] ?? "";
+    const afterMatch = afterRaw.match(/^([.,?!;:]+)(.*)$/);
+    const leadingPunct = afterMatch ? afterMatch[1] : "";
+    const trailingAfter = (afterMatch ? afterMatch[2] : afterRaw).trimStart();
     const badge = getSentenceTypeBadge(sub);
+    const isMasked = listenFirst && !revealedCards.has(cardId);
+    const revealCard = () =>
+      setRevealedCards((prev) => new Set(prev).add(cardId));
+
+    const handleClockChange = (nextTime: ClockTime) => {
+      setClockTimes((prev) => ({ ...prev, [cardId]: nextTime }));
+      const matchingPreset = sub.options.find((opt) =>
+        isSameClockTime(parsePresetTime(opt.english), nextTime)
+      );
+      setSlotMap((prev) => ({
+        ...prev,
+        [cardId]: matchingPreset ? matchingPreset.id : "__clock__",
+      }));
+      onSlotSelect?.();
+    };
 
     return (
       <div
         key={cardId}
-        className="bg-white rounded-2xl border border-slate-200/90 hover:border-amber-200/90 p-4 sm:p-5 shadow-2xs space-y-3 transition-colors"
+        className={`bg-white rounded-2xl border border-slate-200/90 hover:border-amber-200/90 shadow-2xs transition-colors ${
+          focusDisplay ? "p-7 sm:p-8 space-y-5" : "p-4 sm:p-5 space-y-3"
+        }`}
       >
         {/* Small sentence-type badge + role */}
         <div className="flex flex-wrap items-center gap-2">
@@ -601,61 +778,125 @@ export default function SentencesModule({
           <span className="text-xs font-medium text-slate-400">
             {sub.shortLabelKo}
           </span>
+          {tipNode}
         </div>
 
         {/* Hero Interactive Sentence + Single Audio Button */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="min-w-0">
+            <div className="relative">
             <div
-              className="text-2xl sm:text-3xl font-bold text-slate-900 leading-snug flex flex-wrap items-center gap-x-2 gap-y-1.5 font-english"
+              onClick={isMasked ? revealCard : undefined}
+              className={`${
+                focusDisplay ? "text-4xl sm:text-5xl" : "text-2xl sm:text-3xl"
+              } font-bold text-slate-900 leading-snug flex flex-wrap items-center gap-x-2 gap-y-1.5 font-english rounded-xl transition-[filter,background-color,box-shadow] ${
+                isMasked ? "blur-md select-none cursor-pointer" : ""
+              } ${
+                isSpeaking
+                  ? "bg-blue-50/80 ring-2 ring-blue-300 motion-safe:animate-pulse"
+                  : ""
+              }`}
               style={{ fontFamily: "'Fredoka', sans-serif" }}
             >
-              {parts[0] && <span>{parts[0]}</span>}
+              {beforeSlot && (
+                <span className="px-2 py-0.5 rounded-lg bg-teal-50 text-teal-900 border-b-4 border-teal-300">
+                  {beforeSlot}
+                </span>
+              )}
+              <span className="inline-flex items-baseline">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (slotDisplayText) {
+                      setSlotMap((prev) => ({ ...prev, [cardId]: null }));
+                      onSlotClear?.();
+                    }
+                  }}
+                  title={
+                    slotDisplayText
+                      ? "눌러서 빈칸 비우기"
+                      : "아래 단어 칩을 눌러 채워보세요"
+                  }
+                  className={`inline-flex items-center px-3.5 py-0.5 rounded-2xl border-2 transition-all cursor-pointer ${
+                    slotDisplayText
+                      ? "bg-amber-100 border-amber-400 text-amber-950"
+                      : "bg-amber-50/70 border-dashed border-amber-300 text-amber-700"
+                  }`}
+                >
+                  <span>{slotDisplayText ?? "___"}</span>
+                </button>
+                {leadingPunct && (
+                  <span className="text-teal-700">{leadingPunct}</span>
+                )}
+              </span>
+              {trailingAfter && (
+                <span className="px-2 py-0.5 rounded-lg bg-teal-50 text-teal-900 border-b-4 border-teal-300">
+                  {trailingAfter}
+                </span>
+              )}
+            </div>
+            {isMasked && (
               <button
                 type="button"
-                onClick={() => {
-                  if (activeOption) {
-                    setSlotMap((prev) => ({ ...prev, [cardId]: null }));
-                  }
-                }}
-                title={
-                  activeOption
-                    ? "눌러서 빈칸 비우기"
-                    : "아래 단어 칩을 눌러 채워보세요"
-                }
-                className={`inline-flex items-center gap-1.5 px-3.5 py-0.5 rounded-2xl border-2 transition-all cursor-pointer ${
-                  activeOption ? theme.slotFilled : theme.slotEmpty
-                }`}
+                onClick={revealCard}
+                className="absolute inset-0 flex items-center justify-center text-sm font-bold text-slate-700 cursor-pointer"
               >
-                {activeOption ? (
-                  <>
-                    <span>{activeOption.emoji}</span>
-                    <span>{activeOption.english}</span>
-                  </>
-                ) : (
-                  <span>___</span>
-                )}
+                듣고 맞춰보세요 · 눌러서 정답 보기
               </button>
-              {parts[1] && <span>{parts[1]}</span>}
+            )}
             </div>
 
-            <div className="text-sm sm:text-base text-slate-500 font-medium mt-1">
-              {activeOption ? activeOption.fullKorean : sub.emptyKorean}
+            <div
+              className={`font-medium leading-relaxed break-keep ${
+                focusDisplay
+                  ? "text-lg sm:text-xl mt-2.5 min-h-[2.25rem]"
+                  : "text-sm sm:text-base mt-1.5 min-h-[1.75rem]"
+              }`}
+            >
+              {koreanParts.before && (
+                <span className="text-teal-700/90">{koreanParts.before}</span>
+              )}
+              {koreanParts.slot !== null ? (
+                <span className="inline px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-800 font-semibold border-b-2 border-amber-300/90">
+                  {koreanParts.slot}
+                </span>
+              ) : (
+                <span
+                  className={`inline-block px-2 py-0.5 mx-0.5 rounded-md bg-amber-50/75 text-amber-700 border border-dashed border-amber-300 font-semibold align-baseline ${
+                    focusDisplay ? "text-base sm:text-lg" : "text-xs sm:text-sm"
+                  }`}
+                >
+                  [ ___ ]
+                </span>
+              )}
+              {koreanParts.after && (
+                <span className="text-teal-700/90">{koreanParts.after}</span>
+              )}
             </div>
           </div>
 
           <button
             type="button"
-            onClick={() => speak(spoken, speechId)}
-            className={`modu-tactile-btn h-10 sm:h-11 px-4 rounded-2xl flex items-center justify-center gap-2 text-sm font-bold shrink-0 cursor-pointer transition-all self-start sm:self-center ${
+            onClick={() =>
+              speak(
+                spoken,
+                speechId,
+                isCustomClockActive ? { preferBrowserTts: true } : undefined
+              )
+            }
+            className={`modu-tactile-btn ${
+              focusDisplay
+                ? "px-6 py-3.5 text-base"
+                : "h-10 sm:h-11 px-4 text-sm"
+            } rounded-2xl flex items-center justify-center gap-2 font-bold shrink-0 cursor-pointer transition-all self-start sm:self-center ${
               isSpeaking
                 ? "bg-blue-600 text-white ring-4 ring-blue-200 scale-103"
                 : "bg-blue-500 hover:bg-blue-600 text-white shadow-2xs"
             }`}
           >
             <Volume2
-              size={17}
-              className={isSpeaking ? "animate-bounce" : ""}
+              size={focusDisplay ? 20 : 17}
+              className={isSpeaking ? "motion-safe:animate-bounce" : ""}
             />
             <span>
               {tGrade(grade, "문장 듣기", "문장 듣기", "Listen")}
@@ -663,8 +904,25 @@ export default function SentencesModule({
           </button>
         </div>
 
+        {/* Interactive Editable Digital Clock Widget (Grades 4 & 5 Time Cards) */}
+        {isClockCard && (
+          <div>
+            <DigitalClockWidget
+              hour={activeClockTime.hour}
+              minute={activeClockTime.minute}
+              allowOneMinuteToggle={grade === 5}
+              minuteStep={activeMinuteStep}
+              onMinuteStepChange={(step) =>
+                setClockMinuteSteps((prev) => ({ ...prev, [cardId]: step }))
+              }
+              onChange={handleClockChange}
+              accent={grade === 5 ? "emerald" : "amber"}
+            />
+          </div>
+        )}
+
         {/* Grammatically Matching Word-Swap Chips */}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className={`flex flex-wrap items-center ${focusDisplay ? "gap-2.5" : "gap-2"}`}>
           {sub.options.map((opt) => {
             const isSel = activeOptId === opt.id;
             return (
@@ -673,16 +931,31 @@ export default function SentencesModule({
                 type="button"
                 onClick={() => {
                   setSlotMap((prev) => ({ ...prev, [cardId]: opt.id }));
+                  if (isClockCard) {
+                    const parsed = parsePresetTime(opt.english);
+                    if (parsed) {
+                      setClockTimes((prev) => ({ ...prev, [cardId]: parsed }));
+                    }
+                  }
                   speak(
                     sub.templateEn.replace("{slot}", opt.english),
                     speechId
                   );
+                  onSlotSelect?.();
                 }}
-                className={`modu-tactile-btn px-3 py-1.5 rounded-2xl border-2 inline-flex items-center gap-1.5 cursor-pointer text-sm font-bold transition-all ${
+                className={`modu-tactile-btn ${
+                  focusDisplay
+                    ? "px-4 py-2 text-base gap-2"
+                    : "px-3 py-1.5 text-sm gap-1.5"
+                } rounded-2xl border-2 inline-flex items-center cursor-pointer font-bold transition-all ${
                   isSel ? theme.chipActive : theme.chipHover
                 }`}
               >
-                <span className="text-base leading-none">{opt.emoji}</span>
+                <EmojiOrFlag
+                  value={opt.emoji}
+                  className={`${focusDisplay ? "text-lg" : "text-base"} leading-none`}
+                  flagClassName="w-5 h-3.5 rounded-[3px] shadow-2xs ring-1 ring-black/15 inline-block shrink-0"
+                />
                 <span
                   className="font-english"
                   style={{ fontFamily: "'Fredoka', sans-serif" }}
@@ -723,6 +996,363 @@ export default function SentencesModule({
       ? selectedLessonNo !== "all" || previewAllLessonTips
       : previewAllLessonTips;
 
+  interface SessionSentenceItem {
+    id: string;
+    cardId: string;
+    sub: SubPatternPractice;
+    defaultMatch: TextbookLessonMatch | null;
+    lessonBadge?: {
+      label: string;
+      activeClass: string;
+      title: string;
+      category: string;
+    };
+    quickTips: LessonQuickTip[];
+    scopeKey: string;
+    referenceInfo?: {
+      expressions: { english: string; korean: string }[];
+      keyWords: string[];
+      tipLines: string[];
+    };
+  }
+
+  const sessionSentenceItems = useMemo<SessionSentenceItem[]>(() => {
+    const items: SessionSentenceItem[] = [];
+    if (selectedPublisher !== "all" && hasTextbookMapping) {
+      for (const { groupKey, pattern: p, match } of lessonGroups) {
+        const pub = ALL_PUBLISHER_MAP[match.publisherId];
+        const subPatterns = getSubPatternsForCard(p, match, VOCAB_LOOKUP);
+        const activeLessonG6: Grade6TextbookLesson | null =
+          p.grade === 6
+            ? findGrade6Lesson(match.publisherId, match.lessonOrder)
+            : null;
+        const activeLessonG5: Grade5TextbookLesson | null =
+          p.grade === 5
+            ? findGrade5Lesson(match.publisherId, match.lessonOrder)
+            : null;
+        const activeLessonG4: Grade4TextbookLesson | null =
+          p.grade === 4
+            ? findGrade4Lesson(match.publisherId, match.lessonOrder)
+            : null;
+        const activeLessonG3: TextbookLesson | null =
+          p.grade === 3
+            ? findTextbookLesson(match.publisherId, match.lessonOrder)
+            : null;
+        const activeLesson =
+          activeLessonG6 ??
+          activeLessonG5 ??
+          activeLessonG4 ??
+          activeLessonG3;
+        const sentences = activeLessonG6
+          ? getGrade6LessonSentences(activeLessonG6)
+          : activeLessonG5
+          ? getGrade5LessonSentences(activeLessonG5)
+          : activeLessonG4
+          ? getGrade4LessonSentences(activeLessonG4)
+          : activeLessonG3
+          ? getLessonSentences(activeLessonG3)
+          : [];
+        const expressions = sentences.map((s) => ({
+          english: s,
+          korean: translateTextbookExpression(s),
+        }));
+        const keyWords = activeLesson?.keyWords ?? [];
+        const tipLines = formatTeacherTipLines(p.teacherTip);
+        const lessonQuickTips = canShowLessonQuickTip
+          ? getQuickTipsForLesson(p.grade, match.publisherId, match.lessonOrder)
+          : [];
+
+        subPatterns.forEach((sub, si) => {
+          const cardId = `${groupKey}::${sub.id}`;
+          items.push({
+            id: cardId,
+            cardId,
+            sub,
+            defaultMatch: si === 0 ? match : null,
+            lessonBadge: {
+              label: `${pub.shortKo} ${match.lesson}`,
+              activeClass: pub.activeClass,
+              title: match.title,
+              category: p.curriculumCategory,
+            },
+            quickTips: si === 0 ? lessonQuickTips : [],
+            scopeKey: `ss-${groupKey}-${si}`,
+            referenceInfo:
+              expressions.length > 0 || keyWords.length > 0 || tipLines.length > 0
+                ? { expressions, keyWords, tipLines }
+                : undefined,
+          });
+        });
+      }
+    } else {
+      gradePatterns.forEach((p, pIdx) => {
+        const activeLessonIdx = selectedLessonByPattern[p.id] ?? null;
+        const activeMatch =
+          activeLessonIdx !== null
+            ? p.textbookMatches?.[activeLessonIdx] ?? null
+            : null;
+        const activePub = activeMatch
+          ? ALL_PUBLISHER_MAP[activeMatch.publisherId]
+          : null;
+        const subPatterns = getSubPatternsForCard(p, activeMatch, VOCAB_LOOKUP);
+        const tipLines = formatTeacherTipLines(p.teacherTip);
+        const topicQuickTips = activeMatch
+          ? getQuickTipsForLesson(
+              p.grade,
+              activeMatch.publisherId,
+              activeMatch.lessonOrder
+            )
+          : [];
+        const topicExpressions = p.examples.map((ex) => ({
+          english: ex.english,
+          korean: ex.korean,
+        }));
+
+        subPatterns.forEach((sub, si) => {
+          const cardId = `${p.id}::topic::${sub.id}`;
+          items.push({
+            id: cardId,
+            cardId,
+            sub,
+            defaultMatch: si === 0 ? activeMatch : null,
+            lessonBadge: {
+              label: activeMatch && activePub
+                ? `${activePub.shortKo} ${activeMatch.lesson}`
+                : `패턴 ${String(pIdx + 1).padStart(2, "0")}`,
+              activeClass: activePub
+                ? activePub.activeClass
+                : "bg-slate-100 text-slate-700 border-slate-200",
+              title: activeMatch ? activeMatch.title : p.pattern,
+              category: p.curriculumCategory,
+            },
+            quickTips: si === 0 ? topicQuickTips : [],
+            scopeKey: `ss-topic-${p.id}-${si}`,
+            referenceInfo:
+              topicExpressions.length > 0 || tipLines.length > 0
+                ? { expressions: topicExpressions, keyWords: [], tipLines }
+                : undefined,
+          });
+        });
+      });
+    }
+    return items;
+  }, [
+    selectedPublisher,
+    hasTextbookMapping,
+    lessonGroups,
+    gradePatterns,
+    selectedLessonByPattern,
+    canShowLessonQuickTip,
+  ]);
+
+  const sentenceMicroSets = useMemo(
+    () => chunkIntoMicroSets(sessionSentenceItems, 4),
+    [sessionSentenceItems]
+  );
+  const safeSessionSetIdx =
+    sentenceMicroSets.length > 0
+      ? Math.min(sessionSetIndex, sentenceMicroSets.length - 1)
+      : 0;
+  const activeSentenceSet = useMemo(
+    () => sentenceMicroSets[safeSessionSetIdx] ?? [],
+    [sentenceMicroSets, safeSessionSetIdx]
+  );
+  const safeSessionSlotIdx =
+    activeSentenceSet.length > 0
+      ? Math.min(sessionSlotIndex, activeSentenceSet.length - 1)
+      : 0;
+  const activeSentenceItem = activeSentenceSet[safeSessionSlotIdx] ?? null;
+
+  const sessionFilterKey = `${grade}|${selectedPublisher}|${selectedLessonNo}|${sectionMode}`;
+  const prevSessionFilterKeyRef = useRef(sessionFilterKey);
+  useEffect(() => {
+    if (prevSessionFilterKeyRef.current !== sessionFilterKey) {
+      prevSessionFilterKeyRef.current = sessionFilterKey;
+      setSessionSetIndex(0);
+      setSessionSlotIndex(0);
+      setSessionSetCompleted(false);
+      setSessionShowConfetti(false);
+      setOpenSessionRef(false);
+      if (confettiTimerRef.current) clearTimeout(confettiTimerRef.current);
+    }
+  }, [sessionFilterKey]);
+
+  const sessionSetSize = activeSentenceSet.length;
+  const sessionIdentityKey = `${sessionFilterKey}|set:${safeSessionSetIdx}|len:${sessionSetSize}`;
+  useEffect(() => {
+    setSessionStamped(Array(sessionSetSize).fill(false));
+    setSessionSetCompleted(false);
+    setSessionShowConfetti(false);
+    setOpenSessionRef(false);
+    if (confettiTimerRef.current) clearTimeout(confettiTimerRef.current);
+  }, [sessionIdentityKey, sessionSetSize]);
+
+  const normalizedSessionStamped =
+    sessionStamped.length === sessionSetSize
+      ? sessionStamped
+      : Array(sessionSetSize).fill(false);
+
+  const triggerSentenceBuddy = (
+    kind: "happy" | "retry",
+    customBubble?: string
+  ) => {
+    if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
+    setBuddyReaction(kind);
+    const phrase =
+      customBubble ??
+      (kind === "happy"
+        ? pickNonRepeating(MICRO_PRAISE_POOL, lastPraiseRef.current)
+        : pickNonRepeating(MICRO_RETRY_POOL, lastRetryRef.current));
+    if (kind === "happy") lastPraiseRef.current = phrase;
+    else lastRetryRef.current = phrase;
+    setBuddyBubble(phrase);
+    setBuddyBubbleKey((k) => k + 1);
+    reactionTimerRef.current = setTimeout(
+      () => setBuddyReaction("idle"),
+      kind === "happy" ? 950 : 1100
+    );
+  };
+
+  const stampSessionSlot = (idx: number): boolean => {
+    let newlyStamped = false;
+    setSessionStamped((prev) => {
+      const next =
+        prev.length === sessionSetSize
+          ? [...prev]
+          : Array(sessionSetSize).fill(false);
+      if (!next[idx]) {
+        next[idx] = true;
+        newlyStamped = true;
+      }
+      return next;
+    });
+    return newlyStamped;
+  };
+
+  const handleSentenceSlotSelect = () => {
+    if (sessionSetCompleted) return;
+    if (!normalizedSessionStamped[safeSessionSlotIdx]) {
+      stampSessionSlot(safeSessionSlotIdx);
+      playChime("ding");
+    } else {
+      playChime("pop");
+    }
+    triggerSentenceBuddy("happy");
+  };
+
+  const handleSentenceSlotClear = () => {
+    if (sessionSetCompleted) return;
+    playChime("boop");
+    triggerSentenceBuddy("retry");
+  };
+
+  const handleSentenceSessionPrev = () => {
+    playChime("pop");
+    setOpenSessionRef(false);
+    if (safeSessionSlotIdx > 0) {
+      setSessionSlotIndex(safeSessionSlotIdx - 1);
+    } else if (safeSessionSetIdx > 0) {
+      const prevSet = sentenceMicroSets[safeSessionSetIdx - 1] ?? [];
+      setSessionSetIndex(safeSessionSetIdx - 1);
+      setSessionSlotIndex(Math.max(0, prevSet.length - 1));
+    }
+  };
+
+  const handleSentenceSessionRetry = () => {
+    playChime("boop");
+    if (activeSentenceItem) {
+      setSelectedSlots((prev) => ({
+        ...prev,
+        [activeSentenceItem.cardId]: null,
+      }));
+    }
+    setSessionStamped((prev) => {
+      const next =
+        prev.length === sessionSetSize
+          ? [...prev]
+          : Array(sessionSetSize).fill(false);
+      next[safeSessionSlotIdx] = false;
+      return next;
+    });
+    triggerSentenceBuddy("retry");
+  };
+
+  const handleSentenceSessionNext = () => {
+    setOpenSessionRef(false);
+    if (!normalizedSessionStamped[safeSessionSlotIdx]) {
+      stampSessionSlot(safeSessionSlotIdx);
+    }
+    if (safeSessionSlotIdx < sessionSetSize - 1) {
+      playChime("ding");
+      triggerSentenceBuddy("happy");
+      setSessionSlotIndex(safeSessionSlotIdx + 1);
+    } else {
+      setSessionStamped(Array(sessionSetSize).fill(true));
+      const cheer = pickSetCheer(safeSessionSetIdx + 1, lastCheerRef.current);
+      lastCheerRef.current = cheer;
+      setSessionCheer(cheer);
+      setSessionSetCompleted(true);
+      setSessionShowConfetti(true);
+      playChime("ding");
+      if (confettiTimerRef.current) clearTimeout(confettiTimerRef.current);
+      confettiTimerRef.current = setTimeout(() => {
+        setSessionShowConfetti(false);
+      }, 2000);
+    }
+  };
+
+  const handleSentenceNextSet = () => {
+    playChime("pop");
+    if (confettiTimerRef.current) clearTimeout(confettiTimerRef.current);
+    setSessionShowConfetti(false);
+    setSessionSetCompleted(false);
+    setSessionSlotIndex(0);
+    setOpenSessionRef(false);
+    if (safeSessionSetIdx + 1 < sentenceMicroSets.length) {
+      setSessionSetIndex(safeSessionSetIdx + 1);
+    } else {
+      setSessionSetIndex(0);
+      setSessionStamped(Array((sentenceMicroSets[0] ?? []).length).fill(false));
+    }
+  };
+
+  const handleSentenceReplaySet = () => {
+    playChime("pop");
+    if (confettiTimerRef.current) clearTimeout(confettiTimerRef.current);
+    setSessionShowConfetti(false);
+    setSessionSetCompleted(false);
+    setSessionSlotIndex(0);
+    setOpenSessionRef(false);
+    setSessionStamped(Array(sessionSetSize).fill(false));
+  };
+
+  const effectiveSentenceBuddyMood: BuddyMood =
+    sessionSetCompleted && sessionShowConfetti
+      ? "celebrate"
+      : activeSpeech !== null
+      ? "listening"
+      : buddyReaction;
+
+  const isDistractionFreeSession =
+    (!hasGrammarSection || sectionMode === "patterns") &&
+    layoutMode === "session" &&
+    sentenceMicroSets.length > 0;
+
+  const sessionTopLabel = (() => {
+    const badge = activeSentenceItem?.lessonBadge;
+    if (badge) {
+      if (selectedPublisher !== "all" && hasTextbookMapping) {
+        const pubName = ALL_PUBLISHER_MAP[selectedPublisher].shortKo;
+        const lessonPart = badge.label.startsWith(`${pubName} `)
+          ? badge.label.slice(pubName.length + 1)
+          : badge.label;
+        return `${grade}학년 · ${pubName} · ${lessonPart} ${badge.title}`;
+      }
+      return `${grade}학년 · ${badge.label} · ${badge.title}`;
+    }
+    return `${grade}학년 · ${formatPublisherLabel(grade, selectedPublisher)}`;
+  })();
+
   const tipCopy = tGrade(
     grade,
     "빈칸 [ ___ ]에 단어 칩을 눌러 문장을 완성하고, 듣기 버튼으로 원어민 발음을 2~3번 따라 읽어보세요.",
@@ -731,9 +1361,17 @@ export default function SentencesModule({
   );
 
   return (
-    <div className="space-y-4 animate-bounce-in">
-      {/* ── 1. Compact Inline Header & Tip Popover ───────────────────── */}
+    <div
+      className={`${
+        isDistractionFreeSession ? "space-y-2.5" : "space-y-4"
+      } animate-bounce-in`}
+    >
+      {/* ── 1. Compact Inline Header & Tip Popover (hidden in 세트 학습) ── */}
+      {!isDistractionFreeSession && (
       <div className="space-y-2">
+        <div className="flex justify-end">
+          <ListenFirstToggle />
+        </div>
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2.5 min-w-0">
             {hasGrammarSection ? (
@@ -811,12 +1449,39 @@ export default function SentencesModule({
             </span>
           </div>
 
-          <div className="text-xs font-semibold text-slate-500 ml-auto">
-            {hasGrammarSection && sectionMode === "grammar"
-              ? `${filteredGrammarLessons.length}개 단원`
-              : selectedPublisher !== "all" && hasTextbookMapping
-              ? `${lessonGroups.length}개 단원`
-              : `${gradePatterns.length}개 패턴`}
+          <div className="flex items-center gap-2 ml-auto">
+            {(!hasGrammarSection || sectionMode === "patterns") && (
+              <div className="inline-flex items-center p-0.5 rounded-xl bg-indigo-50/90 border border-indigo-200">
+                <button
+                  type="button"
+                  onClick={() => setLayoutMode("all")}
+                  className={`h-8 px-2.5 rounded-lg text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-all whitespace-nowrap ${
+                    layoutMode === "all"
+                      ? "bg-white text-indigo-950 border border-indigo-200 shadow-2xs"
+                      : "text-slate-600 hover:text-indigo-950"
+                  }`}
+                >
+                  <LayoutGrid size={12} />
+                  <span>전체 보기</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLayoutMode("session")}
+                  className="h-8 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-all whitespace-nowrap bg-indigo-600 hover:bg-indigo-700 text-white shadow-2xs"
+                >
+                  <Layers size={12} />
+                  <span>세트 학습</span>
+                </button>
+              </div>
+            )}
+
+            <div className="text-xs font-semibold text-slate-500 whitespace-nowrap">
+              {hasGrammarSection && sectionMode === "grammar"
+                ? `${filteredGrammarLessons.length}개 단원`
+                : selectedPublisher !== "all" && hasTextbookMapping
+                ? `${lessonGroups.length}개 단원`
+                : `${gradePatterns.length}개 패턴`}
+            </div>
           </div>
         </div>
 
@@ -834,9 +1499,10 @@ export default function SentencesModule({
           </div>
         )}
       </div>
+      )}
 
-      {/* ── 2. Unified Single-Row Filter Strip (Grades 3 & 4) ────────── */}
-      {hasTextbookMapping && (
+      {/* ── 2. Unified Single-Row Filter Strip (Grades 3 & 4, hidden in 세트 학습) ── */}
+      {!isDistractionFreeSession && hasTextbookMapping && (
         <div className="bg-white/85 backdrop-blur-xs rounded-2xl border border-slate-200/80 px-3 sm:px-4 py-2.5 space-y-2 shadow-2xs">
           {/* Compact Textbook Note & Header-Synced Switcher */}
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -926,7 +1592,7 @@ export default function SentencesModule({
                       : "bg-amber-50/70 text-amber-900 border-amber-200/80 hover:bg-amber-100/70"
                   }`}
                 >
-                  💡 전체 단원 꿀팁 미리보기
+                  🍯 전체 단원 꿀팁 미리보기
                 </button>
               )}
             </div>
@@ -990,7 +1656,7 @@ export default function SentencesModule({
                       : "bg-amber-50/70 text-amber-900 border-amber-200/80 hover:bg-amber-100/70"
                   }`}
                 >
-                  💡 전체 단원 꿀팁 미리보기
+                  🍯 전체 단원 꿀팁 미리보기
                 </button>
               )}
             </div>
@@ -1121,227 +1787,195 @@ export default function SentencesModule({
                 </div>
 
                 {!isCollapsed && (
-                  <div className="space-y-3">
+                  <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-4">
+                    {/* Primary Grammar Rule Summary Hero (No duplicate fill-in-the-blank UI) */}
+                    <div className="rounded-2xl bg-indigo-50/70 border border-indigo-200/80 border-l-4 border-l-indigo-500 p-4 space-y-2">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="space-y-1.5 min-w-0">
+                          <div className="text-xs sm:text-sm text-indigo-700">
+                            📐 문법 포인트
+                          </div>
+                          <div
+                            className="text-lg sm:text-xl font-bold text-indigo-950 font-english leading-snug"
+                            style={{ fontFamily: "'Fredoka', sans-serif" }}
+                          >
+                            {gl.grammar}
+                          </div>
+                          <p className="text-sm sm:text-[15px] text-slate-700 leading-relaxed break-keep">
+                            {gl.grammarKo}
+                          </p>
+                        </div>
+                        {gSubPatterns.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setSectionMode("patterns")}
+                            className="modu-tactile-btn h-9 px-3 rounded-xl bg-white hover:bg-indigo-600 text-indigo-700 hover:text-white border border-indigo-200 text-xs sm:text-sm inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            <span>문장 바꿔 말하기 →</span>
+                          </button>
+                        )}
+                      </div>
+                      {specialNote && (
+                        <div className="text-xs sm:text-sm text-teal-800 bg-teal-50/80 border border-teal-200/70 rounded-xl px-3 py-2 leading-relaxed break-keep">
+                          <span className="mr-1.5">🌏 문화·역사:</span>
+                          <span>{specialNote}</span>
+                        </div>
+                      )}
+                    </div>
+
                     {lessonQuickTips.length > 0 && (
                       <QuickTipCard
                         tips={lessonQuickTips}
                         scopeKey={`g${grade}g-${lessonKey}-${selectedLessonNo}`}
                       />
                     )}
-                    {/* Separate Interactive Cards for Every Sentence Type */}
-                    {gSubPatterns.length > 0 ? (
-                      <div className="space-y-2.5">
-                        {gSubPatterns.map((sub, si) =>
-                          renderSentenceTypeCard({
-                            cardId: `${lessonKey}::${sub.id}`,
-                            sub,
-                            defaultMatch: si === 0 ? linked?.match : null,
-                            slotMap: grammarSlots,
-                            setSlotMap: setGrammarSlots,
-                            speechPrefix: "gslot",
-                          })
-                        )}
-                      </div>
-                    ) : (
-                      <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div>
-                          <div
-                            className="text-2xl sm:text-3xl font-bold text-slate-900 font-english"
-                            style={{ fontFamily: "'Fredoka', sans-serif" }}
-                          >
-                            {fallbackHeroSentence}
-                          </div>
-                          <div className="text-sm text-slate-500 font-medium mt-1">
-                            {translateTextbookExpression(fallbackHeroSentence) ||
-                              gl.grammarKo}
-                          </div>
+
+                    {/* Clean Textbook Expressions List with Audio */}
+                    {sentences.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-xs sm:text-sm text-slate-500">
+                          교과서 표현
                         </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            speak(fallbackHeroSentence, `gslot-${lessonKey}`)
-                          }
-                          className="modu-tactile-btn h-10 px-4 rounded-2xl bg-blue-500 hover:bg-blue-600 text-white text-sm font-bold inline-flex items-center gap-2 shrink-0 cursor-pointer"
-                        >
-                          <Volume2 size={17} />
-                          <span>문장 듣기</span>
-                        </button>
+                        <div className="divide-y divide-slate-100 rounded-xl border border-slate-200/70 bg-slate-50/40 px-3.5">
+                          {sentences.map((s, si) => {
+                            const sid = `g4g-${lessonKey}-${si}`;
+                            const isPlay = activeSpeech === sid;
+                            const koText = translateTextbookExpression(s);
+                            return (
+                              <div
+                                key={s}
+                                className="py-2.5 flex items-center justify-between gap-3"
+                              >
+                                <div className="flex flex-col sm:flex-row sm:items-baseline gap-x-3 gap-y-0.5 min-w-0">
+                                  <span
+                                    className="text-base sm:text-lg font-bold text-slate-900 font-english"
+                                    style={{
+                                      fontFamily: "'Fredoka', sans-serif",
+                                    }}
+                                  >
+                                    {s}
+                                  </span>
+                                  {koText && (
+                                    <span className="text-xs sm:text-sm text-slate-600 leading-relaxed break-keep">
+                                      {koText}
+                                    </span>
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => speak(s, sid)}
+                                  title="예문 듣기"
+                                  className={`w-8 h-8 rounded-lg inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                                    isPlay
+                                      ? "bg-blue-600 text-white"
+                                      : "bg-white border border-slate-200 text-blue-600 hover:bg-blue-50"
+                                  }`}
+                                >
+                                  <Play
+                                    size={13}
+                                    className={
+                                      isPlay
+                                        ? "fill-white text-white"
+                                        : "fill-blue-600 text-blue-600"
+                                    }
+                                  />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
                     )}
 
-                    {/* Shared Once-Per-Lesson Reference Card: Grammar Note + 교과서 표현 + Key Words */}
-                    <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 space-y-3">
-                      <div className="border-l-4 border-indigo-400 pl-3.5 py-0.5 space-y-1 text-xs sm:text-sm">
-                        <div className="text-indigo-950 leading-relaxed">
-                          <span className="font-bold text-indigo-700 mr-1.5">
-                            📐 문법 포인트:
-                          </span>
-                          <span
-                            className="font-semibold font-english"
+                    {/* Clickable Key Words */}
+                    <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs text-slate-500 mr-1">
+                        Key Words:
+                      </span>
+                      {gl.keyWords.map((w) => {
+                        const kwId = `g4gkw-${lessonKey}-${w}`;
+                        return (
+                          <button
+                            key={w}
+                            type="button"
+                            onClick={() => speakWord(w, kwId)}
+                            className={`px-2.5 py-1 rounded-lg border text-xs sm:text-[13px] font-semibold cursor-pointer font-english transition-colors ${
+                              activeSpeech === kwId
+                                ? "bg-indigo-600 text-white border-indigo-700"
+                                : "bg-slate-50 text-slate-700 border-slate-200/80 hover:bg-indigo-50"
+                            }`}
                             style={{ fontFamily: "'Fredoka', sans-serif" }}
                           >
-                            {gl.grammar}
-                          </span>
-                        </div>
-                        <div className="text-slate-600 leading-relaxed">
-                          <span className="font-bold text-slate-700 mr-1.5">
-                            핵심 설명:
-                          </span>
-                          <span>{gl.grammarKo}</span>
-                        </div>
-                        {specialNote && (
-                          <div className="text-xs text-teal-800 font-semibold pt-0.5">
-                            <span className="font-bold mr-1">🌏 문화·역사:</span>
-                            <span>{specialNote}</span>
-                          </div>
-                        )}
-                      </div>
+                            {w}
+                          </button>
+                        );
+                      })}
+                    </div>
 
-                      {sentences.length > 0 && (
-                        <div className="pt-2.5 border-t border-slate-100 space-y-1">
-                          <div className="text-xs font-bold text-slate-400">
-                            교과서 표현
-                          </div>
-                          <div className="divide-y divide-slate-100">
-                            {sentences.map((s, si) => {
-                              const sid = `g4g-${lessonKey}-${si}`;
-                              const isPlay = activeSpeech === sid;
-                              const koText = translateTextbookExpression(s);
+                    {g6SupportWords.length > 0 && (
+                      <div className="pt-2 border-t border-slate-100 space-y-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setOpenLessonSupportWords((prev) => ({
+                              ...prev,
+                              [supportToggleKey]: !isSupportOpen,
+                            }))
+                          }
+                          aria-expanded={isSupportOpen}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50/70 hover:bg-sky-100/70 px-3 py-1.5 text-xs sm:text-sm text-sky-900 cursor-pointer transition-colors"
+                        >
+                          <Volume2 size={13} className="text-sky-600" />
+                          <span>
+                            추가 핵심 단어 (클릭해서 듣기) · {g6SupportWords.length}개
+                          </span>
+                          {isSupportOpen ? (
+                            <ChevronUp size={13} />
+                          ) : (
+                            <ChevronDown size={13} />
+                          )}
+                        </button>
+                        {isSupportOpen && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {g6SupportWords.map((sw) => {
+                              const swId = `g6gsw-${lessonKey}-${sw}`;
+                              const meta = GRADE6_SUPPORT_WORD_META[sw.toLowerCase()];
                               return (
-                                <div
-                                  key={s}
-                                  className="py-1.5 flex items-center justify-between gap-3"
+                                <button
+                                  key={sw}
+                                  type="button"
+                                  title={meta ? `${sw} — ${meta.korean}` : sw}
+                                  onClick={() => speakWord(sw, swId)}
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                                    activeSpeech === swId
+                                      ? "bg-sky-600 text-white border-sky-700"
+                                      : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-sky-50"
+                                  }`}
                                 >
-                                  <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
-                                    <span
-                                      className="text-sm sm:text-base font-bold text-slate-800 font-english"
-                                      style={{
-                                        fontFamily: "'Fredoka', sans-serif",
-                                      }}
-                                    >
-                                      {s}
-                                    </span>
-                                    {koText && (
-                                      <span className="text-xs sm:text-sm text-slate-500">
-                                        {koText}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => speak(s, sid)}
-                                    title="예문 듣기"
-                                    className={`w-7 h-7 rounded-lg inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
-                                      isPlay
-                                        ? "bg-blue-600 text-white"
-                                        : "text-blue-500 hover:bg-blue-50"
-                                    }`}
+                                  <span
+                                    className="font-english"
+                                    style={{ fontFamily: "'Fredoka', sans-serif" }}
                                   >
-                                    <Play
-                                      size={12}
-                                      className={
-                                        isPlay
-                                          ? "fill-white text-white"
-                                          : "fill-blue-500 text-blue-500"
-                                      }
-                                    />
-                                  </button>
-                                </div>
+                                    {sw}
+                                  </span>
+                                  {meta && (
+                                    <span
+                                      className={`text-[11px] font-normal ${
+                                        activeSpeech === swId
+                                          ? "text-sky-100"
+                                          : "text-slate-500"
+                                      }`}
+                                    >
+                                      {meta.korean}
+                                    </span>
+                                  )}
+                                </button>
                               );
                             })}
                           </div>
-                        </div>
-                      )}
-
-                      <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
-                        <span className="text-xs font-bold text-slate-400 mr-1">
-                          Key Words:
-                        </span>
-                        {gl.keyWords.map((w) => {
-                          const kwId = `g4gkw-${lessonKey}-${w}`;
-                          return (
-                            <button
-                              key={w}
-                              type="button"
-                              onClick={() => speakWord(w, kwId)}
-                              className={`px-2 py-0.5 rounded-md border text-xs font-semibold cursor-pointer font-english transition-colors ${
-                                activeSpeech === kwId
-                                  ? "bg-indigo-600 text-white border-indigo-700"
-                                  : "bg-slate-50 text-slate-600 border-slate-200/80 hover:bg-indigo-50"
-                              }`}
-                              style={{ fontFamily: "'Fredoka', sans-serif" }}
-                            >
-                              {w}
-                            </button>
-                          );
-                        })}
+                        )}
                       </div>
-
-                      {g6SupportWords.length > 0 && (
-                        <div className="pt-2 border-t border-slate-100 space-y-2">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setOpenLessonSupportWords((prev) => ({
-                                ...prev,
-                                [supportToggleKey]: !isSupportOpen,
-                              }))
-                            }
-                            aria-expanded={isSupportOpen}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50/70 hover:bg-sky-100/70 px-3 py-1.5 text-xs font-bold text-sky-900 cursor-pointer transition-colors"
-                          >
-                            <Volume2 size={13} className="text-sky-600" />
-                            <span>
-                              추가 핵심 단어 (클릭해서 듣기) · {g6SupportWords.length}개
-                            </span>
-                            {isSupportOpen ? (
-                              <ChevronUp size={13} />
-                            ) : (
-                              <ChevronDown size={13} />
-                            )}
-                          </button>
-                          {isSupportOpen && (
-                            <div className="flex flex-wrap gap-1.5">
-                              {g6SupportWords.map((sw) => {
-                                const swId = `g6gsw-${lessonKey}-${sw}`;
-                                const meta = GRADE6_SUPPORT_WORD_META[sw.toLowerCase()];
-                                return (
-                                  <button
-                                    key={sw}
-                                    type="button"
-                                    title={meta ? `${sw} — ${meta.korean}` : sw}
-                                    onClick={() => speakWord(sw, swId)}
-                                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
-                                      activeSpeech === swId
-                                        ? "bg-sky-600 text-white border-sky-700"
-                                        : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-sky-50"
-                                    }`}
-                                  >
-                                    <span
-                                      className="font-english"
-                                      style={{ fontFamily: "'Fredoka', sans-serif" }}
-                                    >
-                                      {sw}
-                                    </span>
-                                    {meta && (
-                                      <span
-                                        className={`text-[11px] font-normal ${
-                                          activeSpeech === swId
-                                            ? "text-sky-100"
-                                            : "text-slate-500"
-                                        }`}
-                                      >
-                                        {meta.korean}
-                                      </span>
-                                    )}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
+                    )}
                   </div>
                 )}
               </section>
@@ -1350,8 +1984,290 @@ export default function SentencesModule({
         </div>
       )}
 
+      {/* ── 3B-0. Segmented 3–4 Item Micro-Session View (Default, above-the-fold) ── */}
+      {(!hasGrammarSection || sectionMode === "patterns") &&
+        layoutMode === "session" &&
+        sentenceMicroSets.length > 0 && (
+          <div className="space-y-2.5 max-w-4xl mx-auto">
+            {/* Ultra-Compact Top Study Bar (matches Vocabulary focus bar) */}
+            <div className="w-full flex items-center justify-between gap-2 bg-white/95 rounded-2xl border border-indigo-200/90 px-3 py-1.5 shadow-2xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setLayoutMode("all")}
+                  className="h-8 px-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-xs font-bold text-indigo-950 inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                >
+                  <ChevronLeft size={14} />
+                  <span>전체 보기</span>
+                </button>
+                <span
+                  className="text-xs sm:text-sm font-bold text-slate-700 truncate"
+                  title={sessionTopLabel}
+                >
+                  {sessionTopLabel}
+                </span>
+              </div>
+              <div className="shrink-0">
+                <ListenFirstToggle />
+              </div>
+            </div>
+
+            <MicroSessionBar
+              compact
+              setIndex={safeSessionSetIdx}
+              totalSets={sentenceMicroSets.length}
+              itemIndex={safeSessionSlotIdx}
+              itemsInSet={sessionSetSize}
+              completedSlots={normalizedSessionStamped}
+              buddyAnimal={buddyAnimal}
+              buddyMood={effectiveSentenceBuddyMood}
+              buddyBubble={buddyBubble}
+              buddyBubbleKey={buddyBubbleKey}
+              canSwapBuddy={canSwapBuddy}
+              onSwapBuddy={swapBuddy}
+              onSelectSlot={(idx) => {
+                playChime("pop");
+                setSessionSetCompleted(false);
+                setSessionShowConfetti(false);
+                setOpenSessionRef(false);
+                setSessionSlotIndex(idx);
+              }}
+              accent="indigo"
+            />
+
+            {sessionSetCompleted ? (
+              <MicroSetCelebrationCard
+                compact
+                setNumber={safeSessionSetIdx + 1}
+                totalSets={sentenceMicroSets.length}
+                itemsInSet={sessionSetSize}
+                cheerMessage={sessionCheer}
+                showConfetti={sessionShowConfetti}
+                buddyAnimal={buddyAnimal}
+                hasNextSet={safeSessionSetIdx + 1 < sentenceMicroSets.length}
+                onNextSet={handleSentenceNextSet}
+                onReplaySet={handleSentenceReplaySet}
+                onSwitchToAllView={() => setLayoutMode("all")}
+                minHeightClass="min-h-[19rem]"
+              />
+            ) : (
+              activeSentenceItem && (
+                <div className="space-y-2.5">
+                  {/* Active Interactive Sentence Card */}
+                  {renderSentenceTypeCard({
+                    cardId: activeSentenceItem.cardId,
+                    sub: activeSentenceItem.sub,
+                    defaultMatch: activeSentenceItem.defaultMatch,
+                    slotMap: selectedSlots,
+                    setSlotMap: setSelectedSlots,
+                    speechPrefix: "slot",
+                    focusDisplay: true,
+                    onSlotSelect: handleSentenceSlotSelect,
+                    onSlotClear: handleSentenceSlotClear,
+                    tipNode:
+                      activeSentenceItem.quickTips.length > 0 ? (
+                        <QuickTipCard
+                          variant="inline"
+                          tips={activeSentenceItem.quickTips}
+                          scopeKey={activeSentenceItem.scopeKey}
+                        />
+                      ) : undefined,
+                  })}
+
+                  {/* Chunky 3D Micro-Session Action Controls (fixed height, zero layout shift) */}
+                  <div className="w-full flex items-center justify-between gap-2.5 sm:gap-3 min-h-[46px]">
+                    <button
+                      type="button"
+                      onClick={handleSentenceSessionPrev}
+                      disabled={safeSessionSetIdx === 0 && safeSessionSlotIdx === 0}
+                      className="h-11 px-4 rounded-2xl bg-white hover:bg-slate-50 border-2 border-slate-200 border-b-4 active:translate-y-0.5 active:border-b-2 disabled:opacity-40 disabled:cursor-not-allowed transition-all text-slate-700 text-sm font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                    >
+                      <ChevronLeft size={18} />
+                      <span>이전</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleSentenceSessionRetry}
+                      className="h-11 px-3.5 sm:px-4 rounded-2xl bg-amber-50 hover:bg-amber-100 border-2 border-amber-200 border-b-4 border-b-amber-300 active:translate-y-0.5 active:border-b-2 transition-all text-amber-900 text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RotateCcw size={14} />
+                      <span>다시 해볼래요</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleSentenceSessionNext}
+                      className="h-11 px-5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 border-2 border-indigo-700 border-b-4 border-b-indigo-800 active:translate-y-0.5 active:border-b-2 transition-all text-white text-sm font-bold inline-flex items-center gap-1 cursor-pointer shadow-xs shrink-0"
+                    >
+                      <span>
+                        {safeSessionSlotIdx === sessionSetSize - 1
+                          ? "세트 완료!"
+                          : "다음"}
+                      </span>
+                      <ChevronRight size={18} />
+                    </button>
+                  </div>
+
+                  {/* Collapsible Reference Drawer (Expressions & Key Words) */}
+                  {activeSentenceItem.referenceInfo && (
+                    <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => setOpenSessionRef((v) => !v)}
+                        aria-expanded={openSessionRef}
+                        className="w-full px-4 py-2 flex items-center justify-between text-xs sm:text-sm font-bold text-slate-600 hover:bg-slate-50 cursor-pointer transition-colors"
+                      >
+                        <span>교과서 표현 · 핵심 단어 참고 보기</span>
+                        {openSessionRef ? (
+                          <ChevronUp size={15} />
+                        ) : (
+                          <ChevronDown size={15} />
+                        )}
+                      </button>
+                      {openSessionRef && (
+                        <div className="px-4 pb-4 pt-2 border-t border-slate-100 space-y-3">
+                          {activeSentenceItem.referenceInfo.expressions.length >
+                            0 && (
+                            <div className="divide-y divide-slate-100">
+                              {activeSentenceItem.referenceInfo.expressions.map(
+                                (ex, i) => {
+                                  const exId = `ss-ex-${activeSentenceItem.cardId}-${i}`;
+                                  const isExPlay = activeSpeech === exId;
+                                  return (
+                                    <div
+                                      key={i}
+                                      className="py-1.5 flex items-center justify-between gap-3"
+                                    >
+                                      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
+                                        <span
+                                          className="text-sm font-bold text-slate-800 font-english"
+                                          style={{
+                                            fontFamily: "'Fredoka', sans-serif",
+                                          }}
+                                        >
+                                          {ex.english}
+                                        </span>
+                                        {ex.korean && (
+                                          <span className="text-xs text-slate-500">
+                                            {ex.korean}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => speak(ex.english, exId)}
+                                        className={`w-7 h-7 rounded-lg inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
+                                          isExPlay
+                                            ? "bg-blue-600 text-white"
+                                            : "text-blue-500 hover:bg-blue-50"
+                                        }`}
+                                      >
+                                        <Play
+                                          size={12}
+                                          className={
+                                            isExPlay
+                                              ? "fill-white text-white"
+                                              : "fill-blue-500 text-blue-500"
+                                          }
+                                        />
+                                      </button>
+                                    </div>
+                                  );
+                                }
+                              )}
+                            </div>
+                          )}
+
+                          {activeSentenceItem.referenceInfo.keyWords.length >
+                            0 && (
+                            <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-1.5">
+                              <span className="text-xs font-bold text-slate-400 mr-1">
+                                Key Words:
+                              </span>
+                              {activeSentenceItem.referenceInfo.keyWords.map(
+                                (w) => {
+                                  const kwId = `ss-kw-${activeSentenceItem.cardId}-${w}`;
+                                  return (
+                                    <button
+                                      key={w}
+                                      type="button"
+                                      onClick={() => speakWord(w, kwId)}
+                                      className={`px-2 py-0.5 rounded-md border text-xs font-semibold cursor-pointer font-english transition-colors ${
+                                        activeSpeech === kwId
+                                          ? "bg-blue-600 text-white border-blue-700"
+                                          : "bg-slate-50 text-slate-700 border-slate-200/80 hover:bg-blue-50"
+                                      }`}
+                                      style={{
+                                        fontFamily: "'Fredoka', sans-serif",
+                                      }}
+                                    >
+                                      {w}
+                                    </button>
+                                  );
+                                }
+                              )}
+                            </div>
+                          )}
+
+                          {activeSentenceItem.referenceInfo.tipLines.length >
+                            0 && (
+                            <div className="pt-2 border-t border-slate-100 text-xs text-slate-600 flex items-start gap-2 leading-relaxed">
+                              <span className="font-bold text-amber-700 shrink-0">
+                                🍯 학습 팁:
+                              </span>
+                              <div className="space-y-0.5">
+                                {activeSentenceItem.referenceInfo.tipLines.map(
+                                  (line, ti) => (
+                                    <p key={ti}>{line}</p>
+                                  )
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )
+            )}
+
+            {/* Compact Single-Row Set-Jump Pills (scroll horizontally when many sets) */}
+            {sentenceMicroSets.length > 1 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap no-scrollbar w-full justify-start sm:justify-center py-0.5">
+                {sentenceMicroSets.map((s, idx) => {
+                  const isActive = idx === safeSessionSetIdx;
+                  return (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => {
+                        playChime("pop");
+                        setSessionSetIndex(idx);
+                        setSessionSlotIndex(0);
+                        setSessionSetCompleted(false);
+                        setSessionShowConfetti(false);
+                        setOpenSessionRef(false);
+                      }}
+                      className={`px-2.5 h-7 rounded-xl border text-xs font-bold cursor-pointer transition-all whitespace-nowrap shrink-0 ${
+                        isActive
+                          ? "bg-indigo-600 text-white border-indigo-700 shadow-2xs"
+                          : "bg-white text-slate-600 border-slate-200 hover:bg-indigo-50 hover:border-indigo-300"
+                      }`}
+                    >
+                      {idx + 1}세트 ({s.length})
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
       {/* ── 3B-1. Publisher Selected: Global Per-Lesson Grouped View (G3, G4 & G5) ── */}
       {(!hasGrammarSection || sectionMode === "patterns") &&
+        layoutMode === "all" &&
         selectedPublisher !== "all" &&
         hasTextbookMapping && (
           <div className="space-y-5">
@@ -1483,12 +2399,6 @@ export default function SentencesModule({
 
                   {!isCollapsed && (
                     <div className="space-y-3">
-                      {lessonQuickTips.length > 0 && (
-                        <QuickTipCard
-                          tips={lessonQuickTips}
-                          scopeKey={`sp-${groupKey}-${selectedLessonNo}`}
-                        />
-                      )}
                       {/* Every distinct sentence type rendered as its own separate card */}
                       <div className="space-y-2.5">
                         {subPatterns.map((sub, si) =>
@@ -1499,6 +2409,14 @@ export default function SentencesModule({
                             slotMap: selectedSlots,
                             setSlotMap: setSelectedSlots,
                             speechPrefix: "slot",
+                            tipNode:
+                              si === 0 && lessonQuickTips.length > 0 ? (
+                                <QuickTipCard
+                                  variant="inline"
+                                  tips={lessonQuickTips}
+                                  scopeKey={`sp-${groupKey}-${selectedLessonNo}`}
+                                />
+                              ) : undefined,
                           })
                         )}
                       </div>
@@ -1726,7 +2644,7 @@ export default function SentencesModule({
                         {/* Scannable Teacher Tip */}
                         <div className="pt-2 border-t border-slate-100 text-xs text-slate-600 flex items-start gap-2 leading-relaxed">
                           <span className="font-bold text-amber-700 shrink-0">
-                            💡 학습 팁:
+                            🍯 학습 팁:
                           </span>
                           <div className="space-y-0.5">
                             {tipLines.map((line, ti) => (
@@ -1745,6 +2663,7 @@ export default function SentencesModule({
 
       {/* ── 3B-2. All Publishers Selected (or Grade 6): Topic-Grouped View ── */}
       {(!hasGrammarSection || sectionMode === "patterns") &&
+        layoutMode === "all" &&
         (selectedPublisher === "all" || !hasTextbookMapping) && (
           <div className="space-y-3.5">
             {gradePatterns.map((p, idx) => {
@@ -1992,13 +2911,6 @@ export default function SentencesModule({
                         </div>
                       )}
 
-                      {activeMatchQuickTips.length > 0 && (
-                        <QuickTipCard
-                          tips={activeMatchQuickTips}
-                          scopeKey={`topic-${cardScopeKey}`}
-                        />
-                      )}
-
                       {subPatterns.length > 0 ? (
                         <div className="space-y-2.5">
                           {subPatterns.map((sub, si) =>
@@ -2009,6 +2921,14 @@ export default function SentencesModule({
                               slotMap: selectedSlots,
                               setSlotMap: setSelectedSlots,
                               speechPrefix: "slot",
+                              tipNode:
+                                si === 0 && activeMatchQuickTips.length > 0 ? (
+                                  <QuickTipCard
+                                    variant="inline"
+                                    tips={activeMatchQuickTips}
+                                    scopeKey={`topic-${cardScopeKey}`}
+                                  />
+                                ) : undefined,
                             })
                           )}
                         </div>
@@ -2371,7 +3291,7 @@ export default function SentencesModule({
 
                         <div className="pt-2 border-t border-slate-100 text-xs text-slate-600 flex items-start gap-2 leading-relaxed">
                           <span className="font-bold text-amber-700 shrink-0">
-                            💡 학습 팁:
+                            🍯 학습 팁:
                           </span>
                           <div className="space-y-0.5">
                             {tipLines.map((line, ti) => (

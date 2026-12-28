@@ -1,6 +1,6 @@
 import { Grade } from "./types";
 
-export type ScoreGameMode = "snake" | "quiz" | "maze" | "pairs";
+export type ScoreGameMode = "snake" | "quiz" | "maze" | "pairs" | "soundpop";
 
 export interface ScoreRecord {
   id: string;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useEffect, useMemo } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import {
   Volume2,
   Sparkles,
@@ -14,17 +14,32 @@ import {
   Headphones,
   Puzzle,
   BookOpen,
-  ChevronDown,
-  ChevronUp,
 } from "lucide-react";
 import { Grade, PublisherId, ViewId, VoiceGender } from "@/lib/types";
 import { speakText, type SpeakOptions } from "@/lib/tts";
+import { playChime } from "@/lib/soundChimes";
+import {
+  parsePhonemeBadges,
+  resolvePhonemePlayback,
+  type ParsedPhonemeBadge,
+} from "@/lib/phonemeAudio";
 import { tGrade } from "@/utils/gradeLanguage";
-import { GRADE3_PUBLISHERS } from "@/lib/data";
+import LetterTracing from "@/components/LetterTracing";
+import {
+  formatPublisherLabel,
+  normalizePublisherForGrade,
+} from "@/lib/textbookSelection";
+import { getPublisherLessons } from "@/data/grade3Textbooks";
 import {
   getGrade4PublisherLessons,
   GRADE4_SOUND_WORLDS,
 } from "@/data/grade4Textbooks";
+import { getGrade5PublisherLessons } from "@/data/grade5Textbooks";
+import { getGrade6PublisherLessons } from "@/data/grade6Textbooks";
+import {
+  findPhonicsHighlightRanges,
+  getPhonicsLessonWords,
+} from "@/lib/textbookPhonicsFilter";
 import {
   ALPHABET_STROKE_ORDER,
   SingleCaseStroke,
@@ -41,10 +56,13 @@ interface Props {
   grade: Grade;
   setView: (v: ViewId) => void;
   voiceGender?: VoiceGender;
+  selectedPublisher?: PublisherId | "all";
+  onOpenTextbookPicker?: () => void;
+  studentNickname?: string | null;
 }
 
 type PhonicsTab = "curriculum" | "practice" | "alphabet";
-type AlphabetSubView = "flashcards" | "strokeOrder";
+type AlphabetSubView = "flashcards" | "strokeOrder" | "write";
 
 const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
 const VOWELS = new Set(["A", "E", "I", "O", "U"]);
@@ -93,18 +111,24 @@ const alphabetData: Record<string, LetterInfo> = {
 function FourLineStrokeSvg({
   strokeData,
   size = "large",
+  playSignal = 0,
 }: {
   strokeData: SingleCaseStroke;
   size?: "large" | "compact";
+  /** Incremented only by an explicit `다시 보기` click to replay the demo */
+  playSignal?: number;
 }) {
   const isLarge = size === "large";
-  const [playKey, setPlayKey] = useState<number>(isLarge ? 1 : 0);
+  const [playKey, setPlayKey] = useState<number>(0);
+
+  // Never auto-animate when switching letters — reset cleanly until clicked
+  useEffect(() => {
+    setPlayKey(0);
+  }, [strokeData.char]);
 
   useEffect(() => {
-    if (isLarge) {
-      setPlayKey((k) => k + 1);
-    }
-  }, [strokeData.char, isLarge]);
+    if (playSignal > 0) setPlayKey((k) => k + 1);
+  }, [playSignal]);
 
   const triggerAnimation = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -126,8 +150,8 @@ function FourLineStrokeSvg({
       className="group flex flex-col items-center justify-center cursor-pointer select-none"
     >
       <svg
-        width={isLarge ? "150" : "96"}
-        height={isLarge ? "135" : "88"}
+        width={isLarge ? "192" : "96"}
+        height={isLarge ? "172" : "88"}
         viewBox="0 0 100 100"
         className="overflow-visible select-none transition-transform group-hover:scale-[1.03]"
       >
@@ -250,9 +274,387 @@ function FourLineStrokeSvg({
   );
 }
 
+/** Finger/mouse tracing canvas (SVG + pointer events) layered over the 4-line guide */
+function StrokeTraceCanvas({ strokeData }: { strokeData: SingleCaseStroke }) {
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const pathRefs = useRef<(SVGPathElement | null)[]>([]);
+  const [current, setCurrent] = useState(0);
+  const [done, setDone] = useState(false);
+  const [drawing, setDrawing] = useState<{ x: number; y: number }[]>([]);
+  const [finished, setFinished] = useState<string[]>([]);
+  const [hint, setHint] = useState<string | null>(null);
+  const ptsRef = useRef<{ x: number; y: number }[]>([]);
+  const isDownRef = useRef(false);
+  const total = strokeData.svgPaths.length;
+
+  const reset = useCallback(() => {
+    setCurrent(0);
+    setDone(false);
+    setDrawing([]);
+    setFinished([]);
+    setHint(null);
+    ptsRef.current = [];
+  }, []);
+
+  useEffect(() => {
+    reset();
+  }, [strokeData.char, reset]);
+
+  const toLocal = (e: React.PointerEvent) => {
+    const svg = svgRef.current;
+    if (!svg) return { x: 0, y: 0 };
+    const r = svg.getBoundingClientRect();
+    return {
+      x: ((e.clientX - r.left) / r.width) * 100,
+      y: ((e.clientY - r.top) / r.height) * 100,
+    };
+  };
+
+  const startPoint = () => {
+    const p = pathRefs.current[current];
+    return p ? p.getPointAtLength(0) : { x: 0, y: 0 };
+  };
+
+  const onDown = (e: React.PointerEvent) => {
+    if (done) return;
+    e.preventDefault();
+    (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+    isDownRef.current = true;
+    const pt = toLocal(e);
+    ptsRef.current = [pt];
+    setDrawing([pt]);
+    setHint(null);
+  };
+
+  const onMove = (e: React.PointerEvent) => {
+    if (!isDownRef.current) return;
+    e.preventDefault();
+    const pt = toLocal(e);
+    ptsRef.current.push(pt);
+    setDrawing([...ptsRef.current]);
+  };
+
+  const onUp = (e: React.PointerEvent) => {
+    if (!isDownRef.current) return;
+    isDownRef.current = false;
+    e.preventDefault();
+    const pts = ptsRef.current;
+    const path = pathRefs.current[current];
+    if (!path || pts.length < 2) {
+      setDrawing([]);
+      return;
+    }
+    const len = path.getTotalLength();
+    const start = path.getPointAtLength(0);
+    const near = (a: { x: number; y: number }, b: { x: number; y: number }, r: number) =>
+      Math.hypot(a.x - b.x, a.y - b.y) <= r;
+    const startOk = near(pts[0], start, 16);
+    let covered = 0;
+    const samples = 10;
+    for (let i = 0; i <= samples; i++) {
+      const sp = path.getPointAtLength((len * i) / samples);
+      if (pts.some((p) => near(p, sp, 13))) covered++;
+    }
+    const coverOk = covered >= samples; // >= 10 of 11 samples
+    const enough = covered >= samples;
+    if (startOk && (coverOk || enough || covered >= samples - 1)) {
+      const nextFinished = [...finished, strokeData.svgPaths[current]];
+      setFinished(nextFinished);
+      setDrawing([]);
+      ptsRef.current = [];
+      if (current + 1 >= total) setDone(true);
+      else setCurrent(current + 1);
+    } else {
+      setDrawing([]);
+      ptsRef.current = [];
+      setHint(
+        startOk
+          ? "점선을 따라 끝까지 그려요!"
+          : "번호 있는 점에서 시작해요!"
+      );
+    }
+  };
+
+  const sp = !done ? startPoint() : { x: 0, y: 0 };
+  const polyline = drawing.map((p) => `${p.x},${p.y}`).join(" ");
+
+  return (
+    <div className="flex flex-col items-center">
+      <div className="relative">
+        <svg
+          ref={svgRef}
+          width="192"
+          height="172"
+          viewBox="0 0 100 100"
+          className="overflow-visible select-none rounded-xl bg-white"
+          style={{ touchAction: "none", cursor: "crosshair" }}
+          onPointerDown={onDown}
+          onPointerMove={onMove}
+          onPointerUp={onUp}
+          onPointerCancel={onUp}
+        >
+          <line x1="4" y1="20" x2="96" y2="20" stroke="#93c5fd" strokeWidth="1" strokeDasharray="3 2" />
+          <line x1="4" y1="43" x2="96" y2="43" stroke="#cbd5e1" strokeWidth="1" strokeDasharray="3 2" />
+          <line x1="4" y1="72" x2="96" y2="72" stroke="#f87171" strokeWidth="1.5" />
+          <line x1="4" y1="91" x2="96" y2="91" stroke="#93c5fd" strokeWidth="1" strokeDasharray="3 2" />
+          <text
+            x="50"
+            y="71"
+            textAnchor="middle"
+            fontSize="66"
+            fontWeight="800"
+            fill="#e2e8f0"
+            style={{ fontFamily: "'Fredoka', 'Comic Sans MS', sans-serif" }}
+          >
+            {strokeData.char}
+          </text>
+          {strokeData.svgPaths.map((d, idx) => (
+            <path
+              key={`guide-${idx}`}
+              ref={(el) => {
+                pathRefs.current[idx] = el;
+              }}
+              d={d}
+              fill="none"
+              stroke={idx === current && !done ? STROKE_COLORS[idx % STROKE_COLORS.length] : "#cbd5e1"}
+              strokeWidth={idx === current && !done ? 3 : 2}
+              strokeDasharray={idx === current && !done ? "4 3" : undefined}
+              strokeLinecap="round"
+              opacity={idx < current || done ? 0 : 0.9}
+              pointerEvents="none"
+            />
+          ))}
+          {finished.map((d, idx) => (
+            <path
+              key={`done-${idx}`}
+              d={d}
+              fill="none"
+              stroke="#4f46e5"
+              strokeWidth="7"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              pointerEvents="none"
+            />
+          ))}
+          {drawing.length > 1 && (
+            <polyline
+              points={polyline}
+              fill="none"
+              stroke="#f97316"
+              strokeWidth="7"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              pointerEvents="none"
+            />
+          )}
+          {!done && (
+            <g pointerEvents="none">
+              <circle cx={sp.x} cy={sp.y} r="8.5" fill={BADGE_COLORS[current % BADGE_COLORS.length]} stroke="white" strokeWidth="1.5" />
+              <text x={sp.x} y={sp.y + 3.5} fill="white" fontSize="10" fontWeight="900" textAnchor="middle">
+                {current + 1}
+              </text>
+            </g>
+          )}
+        </svg>
+        {done && (
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none animate-bounce-in">
+            <div className="w-20 h-20 rounded-full bg-emerald-500 text-white flex items-center justify-center shadow-lg text-4xl">
+              ✓
+            </div>
+            <span className="absolute -top-1 left-3 text-2xl">🎉</span>
+            <span className="absolute -top-1 right-3 text-2xl">⭐</span>
+          </div>
+        )}
+      </div>
+      <div className="mt-1 flex items-center gap-2">
+        <span className="text-xs text-slate-600 break-keep">
+          {done
+            ? "참 잘했어요! 🎉"
+            : hint ?? `${current + 1} / ${total}획 · 점에서 시작해요`}
+        </span>
+        <button
+          type="button"
+          onClick={reset}
+          className="px-2.5 py-0.5 rounded-lg bg-white border border-slate-300 text-xs text-slate-700 hover:bg-slate-100 cursor-pointer"
+        >
+          지우기
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Wraps the demo animation with a `보기` / `따라 쓰기` toggle and `다시 보기` replay */
+function StrokeBox({
+  strokeData,
+  tone,
+}: {
+  strokeData: SingleCaseStroke;
+  tone: "indigo" | "emerald";
+}) {
+  const [mode, setMode] = useState<"view" | "trace">("view");
+  const [playSignal, setPlaySignal] = useState(0);
+  const active =
+    tone === "indigo"
+      ? "bg-indigo-600 text-white border-indigo-700"
+      : "bg-emerald-600 text-white border-emerald-700";
+  const idle = "bg-white text-slate-600 border-slate-300 hover:bg-slate-100";
+  return (
+    <div className="flex flex-col items-center gap-1.5 w-full">
+      <div className="inline-flex gap-1">
+        {(["view", "trace"] as const).map((m) => (
+          <button
+            key={m}
+            type="button"
+            onClick={() => setMode(m)}
+            className={`px-3 py-1 rounded-lg border text-xs cursor-pointer ${
+              mode === m ? active : idle
+            }`}
+          >
+            {m === "view" ? "보기" : "따라 쓰기"}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={() => {
+            setMode("view");
+            setPlaySignal((s) => s + 1);
+          }}
+          className="px-3 py-1 rounded-lg border text-xs bg-white text-slate-600 border-slate-300 hover:bg-slate-100 cursor-pointer"
+        >
+          다시 보기
+        </button>
+      </div>
+      {mode === "view" ? (
+        <FourLineStrokeSvg
+          strokeData={strokeData}
+          size="large"
+          playSignal={playSignal}
+        />
+      ) : (
+        <StrokeTraceCanvas strokeData={strokeData} />
+      )}
+    </div>
+  );
+}
+
+function HighlightedPhonicsWord({
+  word,
+  highlights,
+  isSpeaking,
+}: {
+  word: string;
+  highlights: [number, number][];
+  isSpeaking: boolean;
+}) {
+  if (!highlights.length) return <>{word}</>;
+  const parts: React.ReactNode[] = [];
+  let cursor = 0;
+  highlights.forEach(([start, end], i) => {
+    if (start > cursor) {
+      parts.push(<span key={`t-${i}`}>{word.slice(cursor, start)}</span>);
+    }
+    parts.push(
+      <span
+        key={`h-${i}`}
+        className={
+          isSpeaking
+            ? "font-extrabold text-yellow-200 underline decoration-2 underline-offset-2"
+            : "font-extrabold text-rose-600 underline decoration-rose-300 decoration-2 underline-offset-2"
+        }
+      >
+        {word.slice(start, end)}
+      </span>
+    );
+    cursor = end;
+  });
+  if (cursor < word.length) {
+    parts.push(<span key="tail">{word.slice(cursor)}</span>);
+  }
+  return <>{parts}</>;
+}
+
+/** Shared interactive target-phoneme badges (supports single & multi-phoneme lesson tags). */
+function PhonemeBadgeGroup({
+  phonicsTag,
+  scopeId,
+  size = "lg",
+  activeSpeech,
+  onPlay,
+}: {
+  phonicsTag?: string;
+  scopeId: string;
+  size?: "lg" | "sm";
+  activeSpeech: string | null;
+  onPlay: (badge: ParsedPhonemeBadge, speechId: string, e: React.MouseEvent) => void;
+}) {
+  const { isReview, badges } = useMemo(
+    () => parsePhonemeBadges(phonicsTag),
+    [phonicsTag]
+  );
+
+  if (badges.length === 0) return null;
+
+  const isLg = size === "lg";
+
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-1.5">
+      {isReview && (
+        <span
+          className={`px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-slate-600 font-bold whitespace-nowrap ${
+            isLg ? "text-xs" : "text-[11px]"
+          }`}
+        >
+          Review
+        </span>
+      )}
+      {badges.map((badge) => {
+        const speechId = `phbadge-${scopeId}-${badge.id}`;
+        const isSpeaking = activeSpeech === speechId;
+        return (
+          <button
+            key={speechId}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              playChime("pop");
+              onPlay(badge, speechId, e);
+            }}
+            title={`${badge.displayLabel} 소리 듣기`}
+            aria-label={`${badge.displayLabel} 소리 듣기`}
+            className={`border-2 border-b-4 active:translate-y-0.5 active:border-b-2 transition-all cursor-pointer font-english inline-flex items-center gap-1.5 whitespace-nowrap ${
+              isLg
+                ? "px-3.5 py-1.5 rounded-xl text-sm sm:text-base font-bold"
+                : "px-2.5 py-1 rounded-lg text-xs font-bold"
+            } ${
+              isSpeaking
+                ? "bg-amber-500 text-white border-amber-600 border-b-amber-700 ring-4 ring-amber-200/90 motion-safe:animate-pulse"
+                : "bg-amber-100 hover:bg-amber-200/90 text-amber-950 border-amber-300 border-b-amber-400"
+            }`}
+            style={{ fontFamily: "'Fredoka', sans-serif" }}
+          >
+            <Volume2
+              size={isLg ? 15 : 12}
+              className={
+                isSpeaking
+                  ? "text-white motion-safe:animate-bounce shrink-0"
+                  : "text-amber-700 shrink-0"
+              }
+            />
+            <span>{badge.displayLabel}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function PhonicsModule({
   grade,
   voiceGender = "female",
+  selectedPublisher = "all",
+  onOpenTextbookPicker,
+  studentNickname = null,
 }: Props) {
   const [activeTab, setActiveTab] = useState<PhonicsTab>(
     grade === 3 ? "alphabet" : "curriculum"
@@ -270,7 +672,10 @@ export default function PhonicsModule({
   const [activeSpeech, setActiveSpeech] = useState<string | null>(null);
   const [selectedStrokeLetter, setSelectedStrokeLetter] = useState<string>("A");
 
-  // Interactive Practice Lab states
+  // Interactive Practice Lab states (segmented into one activity at a time)
+  const [practiceActivity, setPracticeActivity] = useState<"blending" | "quiz">(
+    "blending"
+  );
   const [practiceRuleIdx, setPracticeRuleIdx] = useState<number>(0);
   const [practiceWordIdx, setPracticeWordIdx] = useState<number>(0);
   const [tappedChunks, setTappedChunks] = useState<Set<number>>(new Set());
@@ -284,16 +689,121 @@ export default function PhonicsModule({
   const [quizStreak, setQuizStreak] = useState<number>(0);
   const [quizScore, setQuizScore] = useState<number>(0);
 
-  // Grade 4 Textbook Phonics Accordion & Publisher Filter
-  const [isG4TextbookPhonicsOpen, setIsG4TextbookPhonicsOpen] =
-    useState<boolean>(false);
-  const [selectedG4PhonicsPub, setSelectedG4PhonicsPub] =
-    useState<PublisherId>("mirae");
+  const UNIFIED_LESSON_STORAGE_PREFIX = "modu-textbook-lesson-g";
 
-  // Reset default tab, category, and practice indices whenever the user switches Grade:
-  // - 3rd Grade: Default to the A–Z Alphabet Flashcards ("alphabet")
-  // - 4th, 5th & 6th Grade: Default to Grade Phonics Syllabus ("curriculum"); 5th & 6th remove Alphabet Cards
+  const normalizedPublisher = useMemo(
+    () => normalizePublisherForGrade(grade, selectedPublisher),
+    [grade, selectedPublisher]
+  );
+
+  const textbookLessons = useMemo(() => {
+    if (normalizedPublisher === "all") return [];
+    const list =
+      grade === 6
+        ? getGrade6PublisherLessons(normalizedPublisher)
+        : grade === 5
+        ? getGrade5PublisherLessons(normalizedPublisher)
+        : grade === 4
+        ? getGrade4PublisherLessons(normalizedPublisher)
+        : getPublisherLessons(normalizedPublisher);
+    return list.map((l) => ({
+      publisherId: normalizedPublisher,
+      lesson: l.lesson,
+      chipLabel: l.lesson === 0 ? "Hello ABC" : `L${l.lesson}`,
+      title: l.title,
+      keyWords: l.keyWords,
+      phonics: "phonics" in l ? (l as { phonics?: string }).phonics : undefined,
+    }));
+  }, [grade, normalizedPublisher]);
+
+  // Single-lesson focus state for Textbook Phonics (synced with global saved lesson)
+  const [selectedTextbookLesson, setSelectedTextbookLesson] = useState<number | "all">(1);
+
   useEffect(() => {
+    if (textbookLessons.length === 0) {
+      setSelectedTextbookLesson("all");
+      return;
+    }
+    let nextLesson: number | null = null;
+    try {
+      const raw = window.localStorage.getItem(`${UNIFIED_LESSON_STORAGE_PREFIX}${grade}`);
+      const parsed = raw && raw !== "all" ? Number(raw) : NaN;
+      if (Number.isFinite(parsed) && textbookLessons.some((l) => l.lesson === parsed)) {
+        nextLesson = parsed;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    if (nextLesson === null) {
+      const lessonOne = textbookLessons.find((l) => l.lesson === 1);
+      nextLesson = lessonOne ? 1 : textbookLessons[0].lesson;
+    }
+    setSelectedTextbookLesson(nextLesson);
+  }, [grade, normalizedPublisher, textbookLessons]);
+
+  const handleSelectTextbookLesson = (next: number | "all") => {
+    setSelectedTextbookLesson(next);
+    if (next !== "all") {
+      try {
+        window.localStorage.setItem(`${UNIFIED_LESSON_STORAGE_PREFIX}${grade}`, String(next));
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  };
+
+  const isCompactStrokeMode =
+    activeTab === "alphabet" &&
+    (alphabetSubView === "strokeOrder" || alphabetSubView === "write") &&
+    grade <= 4;
+
+  const urlReadyRef = useRef(false);
+  const prevGradeRef = useRef<Grade>(grade);
+
+  // Restore sub-tab/mode from URL query params on mount (hydration-safe)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const sub = params.get("sub");
+    const az = params.get("az");
+    const lab = params.get("lab");
+    if (sub === "curriculum" || sub === "practice" || (sub === "alphabet" && grade <= 4)) {
+      setActiveTab(sub);
+    }
+    if (az === "flashcards" || az === "strokeOrder" || az === "write") {
+      setAlphabetSubView(az);
+    }
+    if (lab === "blending" || lab === "quiz") {
+      setPracticeActivity(lab);
+    }
+    urlReadyRef.current = true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Persist sub-tab selections to URL query params via replaceState
+  useEffect(() => {
+    if (!urlReadyRef.current || typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("tab") !== "phonics") return;
+    url.searchParams.set("sub", activeTab);
+    if (activeTab === "alphabet") {
+      url.searchParams.set("az", alphabetSubView);
+    } else {
+      url.searchParams.delete("az");
+    }
+    if (activeTab === "practice") {
+      url.searchParams.set("lab", practiceActivity);
+    } else {
+      url.searchParams.delete("lab");
+    }
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  }, [activeTab, alphabetSubView, practiceActivity]);
+
+  // Reset indices when user actually switches Grade (do not clobber URL-restored tabs on mount)
+  useEffect(() => {
+    if (prevGradeRef.current === grade) return;
+    prevGradeRef.current = grade;
+
     setSelectedCategory("all");
     setPracticeRuleIdx(0);
     setPracticeWordIdx(0);
@@ -302,13 +812,10 @@ export default function PhonicsModule({
     setQuizTargetIndex(0);
     setQuizSelectedRuleId(null);
 
-    if (grade === 3) {
-      setActiveTab("alphabet");
-      setAlphabetSubView("flashcards");
-    } else {
+    if (grade > 4 && activeTab === "alphabet") {
       setActiveTab("curriculum");
     }
-  }, [grade]);
+  }, [grade, activeTab]);
 
   const theme = GRADE_PHONICS_THEMES[grade];
   const categories = GRADE_PHONICS_CATEGORIES[grade];
@@ -332,6 +839,25 @@ export default function PhonicsModule({
           "카드를 눌러 A부터 Z까지 알파벳 이름과 파닉스 대표 단어 소리를 들어봐요!",
           "Tap each card to review A–Z letter names and phonics sounds! 카드를 뒤집어 소리를 확인해요.",
           "Tap any card to hear A–Z letter names and phonics sounds."
+        ),
+      };
+    }
+
+    if (activeTab === "alphabet" && alphabetSubView === "write") {
+      return {
+        icon: "✏️",
+        tag: "2022 개정 [4영04-01] 알파벳 대·소문자를 바른 획순으로 쓰기",
+        title: tGrade(
+          grade,
+          "알파벳 쓰기",
+          "Alphabet Writing · 알파벳 쓰기",
+          "Alphabet Tracing"
+        ),
+        subtitle: tGrade(
+          grade,
+          "번호 점을 순서대로 누르거나 손가락으로 따라 그리며 A~Z를 써 봐요!",
+          "Tap the numbered dots or trace with your finger to write A–Z!",
+          "Tap the numbered dots or trace with your finger to write each letter."
         ),
       };
     }
@@ -456,8 +982,8 @@ export default function PhonicsModule({
         gender: voiceGender,
         rate: 0.86,
         ...extraOptions,
-        onEnd: () => setActiveSpeech(null),
-        onError: () => setActiveSpeech(null),
+        onEnd: () => setActiveSpeech((cur) => (cur === id ? null : cur)),
+        onError: () => setActiveSpeech((cur) => (cur === id ? null : cur)),
       });
     },
     [voiceGender]
@@ -483,10 +1009,8 @@ export default function PhonicsModule({
 
   const handleTapChunk = (chunkText: string, idx: number) => {
     const cleanChunk = chunkText.replace(/_/g, "").replace(/·/g, "");
-    speak(cleanChunk, `chunk-${idx}`, undefined, {
-      phonicsKind: "chunk",
-      phonicsSlug: cleanChunk,
-    });
+    const resolved = resolvePhonemePlayback(cleanChunk);
+    speak(resolved.spokenText, `chunk-${idx}`, undefined, resolved.speakOptions);
     setTappedChunks((prev) => {
       const next = new Set(prev);
       next.add(idx);
@@ -520,6 +1044,7 @@ export default function PhonicsModule({
     setQuizSelectedRuleId(rule.id);
     speak(currentQuizItem.example.word, `quiz-ans-${rule.id}`);
 
+    playChime(rule.id === currentQuizItem.rule.id ? "ding" : "boop");
     if (rule.id === currentQuizItem.rule.id) {
       setQuizStreak((s) => s + 1);
       setQuizScore((sc) => sc + 20);
@@ -536,28 +1061,39 @@ export default function PhonicsModule({
   };
 
   return (
-    <div className="space-y-7 animate-bounce-in">
+    <div className={`${isCompactStrokeMode ? "space-y-2" : "space-y-6"} animate-bounce-in`}>
       {/* ───────────────────────────────────────────────────────────── */}
-      {/* Grade-Scaled Pastel Header Banner & 3-Tab Navigation          */}
+      {/* Compact Grade-Scaled Pastel Header Banner & Mode Tabs         */}
       {/* ───────────────────────────────────────────────────────────── */}
       <div
-        className={`p-6 sm:p-8 rounded-3xl border-2 shadow-xs space-y-6 transition-colors duration-300 ${theme.headerBg}`}
+        className={`${
+          isCompactStrokeMode ? "px-4 py-2.5" : "p-5 sm:p-6"
+        } rounded-3xl border-2 shadow-xs transition-colors duration-300 ${theme.headerBg}`}
       >
-        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-5">
-          <div className="flex items-start sm:items-center gap-4">
-            <div className="w-15 h-15 rounded-2xl bg-white/90 border-2 border-white flex items-center justify-center shadow-xs shrink-0 text-3xl">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3.5">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div
+              className={`${
+                isCompactStrokeMode ? "w-11 h-11 text-2xl" : "w-13 h-13 text-3xl"
+              } rounded-2xl bg-white/90 border-2 border-white flex items-center justify-center shadow-xs shrink-0`}
+            >
               {bannerCopy.icon}
             </div>
-            <div className="space-y-1.5">
-              <span className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-lg bg-white/85 border border-white text-xs sm:text-sm text-slate-700">
-                📘 {bannerCopy.tag}
-              </span>
-              <h2 className="text-2xl sm:text-3xl lg:text-4xl font-normal tracking-tight">
+            <div className="min-w-0 space-y-0.5">
+              <h2
+                className={`${
+                  isCompactStrokeMode
+                    ? "text-xl sm:text-2xl"
+                    : "text-2xl sm:text-3xl"
+                } font-normal tracking-tight leading-snug break-keep`}
+              >
                 {bannerCopy.title}
               </h2>
-              <p className="text-sm sm:text-base lg:text-lg opacity-90">
-                {bannerCopy.subtitle}
-              </p>
+              {!isCompactStrokeMode && (
+                <p className="text-sm sm:text-base opacity-90 leading-relaxed break-keep">
+                  {bannerCopy.subtitle}
+                </p>
+              )}
             </div>
           </div>
 
@@ -565,36 +1101,40 @@ export default function PhonicsModule({
           <div
             className={`grid grid-cols-1 ${
               grade <= 4 ? "sm:grid-cols-3" : "sm:grid-cols-2"
-            } gap-2.5 shrink-0`}
+            } gap-2 shrink-0`}
           >
             {grade === 3 && (
               <button
                 onClick={() => setActiveTab("alphabet")}
-                className={`modu-tactile-btn h-12 px-4 rounded-xl text-sm sm:text-base lg:text-lg flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer border-2 ${
+                className={`modu-tactile-btn ${
+                  isCompactStrokeMode ? "h-10 text-sm sm:text-[15px]" : "h-11 text-sm sm:text-base"
+                } px-4 rounded-xl flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer border-2 ${
                   activeTab === "alphabet"
                     ? "bg-slate-900 text-white border-slate-900 shadow-xs"
                     : "bg-white/85 border-white text-slate-800 hover:bg-white"
                 }`}
               >
-                <Layers size={18} />
+                <Layers size={17} />
                 <span>A~Z 알파벳 & 획순</span>
               </button>
             )}
 
             <button
               onClick={() => setActiveTab("curriculum")}
-              className={`modu-tactile-btn h-12 px-4 rounded-xl text-sm sm:text-base lg:text-lg flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer border-2 ${
+              className={`modu-tactile-btn ${
+                isCompactStrokeMode ? "h-10 text-sm sm:text-[15px]" : "h-11 text-sm sm:text-base"
+              } px-4 rounded-xl flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer border-2 ${
                 activeTab === "curriculum"
                   ? "bg-slate-900 text-white border-slate-900 shadow-xs"
                   : "bg-white/85 border-white text-slate-800 hover:bg-white"
               }`}
             >
-              <Sparkles size={18} />
+              <Sparkles size={17} />
               <span>
                 {tGrade(
                   grade,
-                  `${grade}학년 파닉스 규칙`,
-                  `Grade ${grade} Rules · 파닉스 규칙`,
+                  `${grade}학년 파닉스`,
+                  `Grade ${grade} Phonics · 파닉스`,
                   "6th Grade Word Parts"
                 )}
               </span>
@@ -602,13 +1142,15 @@ export default function PhonicsModule({
 
             <button
               onClick={() => setActiveTab("practice")}
-              className={`modu-tactile-btn h-12 px-4 rounded-xl text-sm sm:text-base lg:text-lg flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer border-2 ${
+              className={`modu-tactile-btn ${
+                isCompactStrokeMode ? "h-10 text-sm sm:text-[15px]" : "h-11 text-sm sm:text-base"
+              } px-4 rounded-xl flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer border-2 ${
                 activeTab === "practice"
                   ? "bg-slate-900 text-white border-slate-900 shadow-xs"
                   : "bg-white/85 border-white text-slate-800 hover:bg-white"
               }`}
             >
-              <Puzzle size={18} />
+              <Puzzle size={17} />
               <span>
                 {tGrade(
                   grade,
@@ -622,209 +1164,500 @@ export default function PhonicsModule({
             {grade === 4 && (
               <button
                 onClick={() => setActiveTab("alphabet")}
-                className={`modu-tactile-btn h-12 px-4 rounded-xl text-sm sm:text-base lg:text-lg flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer border-2 ${
+                className={`modu-tactile-btn ${
+                  isCompactStrokeMode ? "h-10 text-sm sm:text-[15px]" : "h-11 text-sm sm:text-base"
+                } px-4 rounded-xl flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer border-2 ${
                   activeTab === "alphabet"
                     ? "bg-slate-900 text-white border-slate-900 shadow-xs"
                     : "bg-white/85 border-white text-slate-800 hover:bg-white"
                 }`}
               >
-                <Layers size={18} />
+                <Layers size={17} />
                 <span>A–Z & Strokes · 알파벳/획순</span>
               </button>
             )}
           </div>
         </div>
-
-        {/* Category Filter Pills for Grade Curriculum Tab */}
-        {activeTab === "curriculum" && (
-          <div className="flex flex-wrap items-center gap-2.5 pt-4 border-t border-black/10">
-            {categories.map((cat) => {
-              const isSelected = selectedCategory === cat.key;
-              return (
-                <button
-                  key={cat.key}
-                  onClick={() => setSelectedCategory(cat.key)}
-                  className={`modu-tactile-btn h-11 px-4 rounded-xl text-sm sm:text-base flex items-center gap-2 border-2 cursor-pointer ${
-                    isSelected ? theme.pillActive : "bg-white/80 border-white text-slate-700 hover:bg-white"
-                  }`}
-                >
-                  <span>{cat.emoji}</span>
-                  <span>
-                    {tGrade(
-                      grade,
-                      cat.labelKo,
-                      cat.labelBilingual,
-                      cat.labelEn
-                    )}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
       </div>
 
       {/* ═════════════════════════════════════════════════════════════ */}
-      {/* TAB 1: GRADE-SPECIFIC PHONICS CURRICULUM PROGRESSION          */}
+      {/* TAB 1: TEXTBOOK-FIRST PHONICS + HELPFUL GRADE PHONICS RULES   */}
       {/* ═════════════════════════════════════════════════════════════ */}
       {activeTab === "curriculum" && (
-        <div className="space-y-6">
-          {/* Collapsible Grade 4 Textbook Publisher · Lesson Phonics Map */}
-          {grade === 4 && (
-            <div className="bg-white rounded-3xl border-2 border-amber-200/90 shadow-xs overflow-hidden">
-              <button
-                type="button"
-                onClick={() => setIsG4TextbookPhonicsOpen((o) => !o)}
-                aria-expanded={isG4TextbookPhonicsOpen}
-                className="w-full px-6 py-4 flex items-center justify-between gap-3 bg-gradient-to-r from-amber-50/90 via-yellow-50/70 to-orange-50/60 hover:bg-amber-50 transition-colors cursor-pointer text-left"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <BookOpen size={20} className="text-amber-600 shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-base sm:text-lg font-bold text-slate-900">
-                      📚 4학년 교과서 출판사 · 단원별 파닉스 / 소리 (Textbook Phonics)
-                    </div>
-                    <div className="text-xs sm:text-sm text-slate-600">
-                      8종 교과서 단원별 목표 음가와 핵심 단어를 클릭해 바로 들어보세요
-                    </div>
-                  </div>
+        <div className="space-y-8">
+          {/* Primary Section: Selected Textbook Lesson Phonics */}
+          <section className="bg-white rounded-3xl border-2 border-amber-200/90 shadow-xs overflow-hidden">
+            <div className="px-5 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-amber-50/90 via-yellow-50/70 to-orange-50/60 border-b border-amber-100">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-white border border-amber-200 flex items-center justify-center shrink-0">
+                  <BookOpen size={20} className="text-amber-600" />
                 </div>
-                <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white border border-amber-200 text-xs sm:text-sm font-bold text-amber-900 shrink-0">
-                  <span>{isG4TextbookPhonicsOpen ? "접기" : "펼치기"}</span>
-                  {isG4TextbookPhonicsOpen ? (
-                    <ChevronUp size={16} />
-                  ) : (
-                    <ChevronDown size={16} />
+                <div className="min-w-0">
+                  <h3 className="text-lg sm:text-xl font-normal text-slate-900 leading-snug break-keep">
+                    {normalizedPublisher === "all"
+                      ? `${grade}학년 내 교과서 단원별 파닉스`
+                      : `${grade}학년 · ${formatPublisherLabel(grade, normalizedPublisher)} 단원별 파닉스`}
+                  </h3>
+                  <p className="text-xs sm:text-sm text-slate-600 leading-snug break-keep">
+                    {normalizedPublisher === "all"
+                      ? "내 교과서를 선택하면 단원별 소리와 핵심 단어가 바로 정리돼요."
+                      : tGrade(
+                          grade,
+                          "단원별 핵심 단어와 목표 소리를 눌러 발음을 들어보세요!",
+                          "단원별 목표 소리와 핵심 단어를 눌러 들어보세요! Tap words to listen.",
+                          "Tap any lesson word below to practice its sound and pronunciation."
+                        )}
+                  </p>
+                </div>
+              </div>
+
+              {onOpenTextbookPicker && (
+                <button
+                  type="button"
+                  onClick={onOpenTextbookPicker}
+                  className="modu-tactile-btn h-10 px-4 rounded-xl bg-white hover:bg-amber-50 border-2 border-amber-300 text-xs sm:text-sm text-amber-950 flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                >
+                  <BookOpen size={15} />
+                  <span>
+                    {normalizedPublisher === "all" ? "내 교과서 선택하기" : "교과서 변경"}
+                  </span>
+                </button>
+              )}
+            </div>
+
+            <div className="p-5 sm:p-6 space-y-5">
+              {normalizedPublisher === "all" ? (
+                <div className="rounded-2xl border-2 border-dashed border-amber-200 bg-amber-50/40 px-5 py-7 text-center space-y-3">
+                  <p className="text-sm sm:text-base text-slate-700 leading-relaxed break-keep">
+                    {tGrade(
+                      grade,
+                      "지금은 전체 보기로 열려 있어요. 상단에서 내 교과서를 고르면 단원별 파닉스를 바로 볼 수 있어요!",
+                      "전체 보기 모드예요. 내 교과서를 고르면 단원별 파닉스가 맨 위에 열려요!",
+                      "Select your textbook to view lesson-by-lesson phonics right here."
+                    )}
+                  </p>
+                  {onOpenTextbookPicker && (
+                    <button
+                      type="button"
+                      onClick={onOpenTextbookPicker}
+                      className="modu-tactile-btn h-11 px-5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white border-2 border-amber-600 text-sm sm:text-base inline-flex items-center gap-2 cursor-pointer"
+                    >
+                      <BookOpen size={17} />
+                      <span>내 교과서 선택하기</span>
+                    </button>
                   )}
-                </span>
-              </button>
+                </div>
+              ) : (
+                <>
+                  {(() => {
+                    const hasPhonicsTags = textbookLessons.some((l) =>
+                      Boolean(l.phonics)
+                    );
+                    const activeLessonIdx =
+                      selectedTextbookLesson === "all"
+                        ? -1
+                        : textbookLessons.findIndex(
+                            (l) => l.lesson === selectedTextbookLesson
+                          );
+                    const activeLesson =
+                      activeLessonIdx >= 0
+                        ? textbookLessons[activeLessonIdx]
+                        : textbookLessons[0] ?? null;
+                    const activeWords = activeLesson
+                      ? getPhonicsLessonWords(
+                          activeLesson.keyWords,
+                          activeLesson.phonics
+                        )
+                      : [];
+                    const hasSupplements = activeWords.some(
+                      (w) => w.isSupplement
+                    );
 
-              {isG4TextbookPhonicsOpen && (
-                <div className="p-5 sm:p-6 border-t border-amber-100 space-y-5 bg-white">
-                  <div className="flex flex-wrap gap-2">
-                    {GRADE3_PUBLISHERS.map((pub) => (
-                      <button
-                        key={pub.id}
-                        type="button"
-                        onClick={() => setSelectedG4PhonicsPub(pub.id)}
-                        className={`px-3 py-1.5 rounded-xl border text-xs sm:text-sm font-bold cursor-pointer transition-all ${
-                          selectedG4PhonicsPub === pub.id
-                            ? pub.activeClass
-                            : pub.badgeClass
-                        }`}
-                      >
-                        {pub.shortKo}
-                      </button>
-                    ))}
-                  </div>
-
-                  {selectedG4PhonicsPub === "cheonjae-lee" && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                      {GRADE4_SOUND_WORLDS.map((sw) => (
-                        <div
-                          key={sw.id}
-                          className="rounded-2xl border-2 border-orange-200/80 bg-orange-50/50 p-4 space-y-2.5"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-extrabold text-orange-800">
-                              {sw.unit}
-                            </span>
-                            <span
-                              className="px-2 py-0.5 rounded-lg bg-white border border-orange-200 text-xs font-bold text-slate-900 font-english"
-                              style={{ fontFamily: "'Fredoka', sans-serif" }}
-                            >
-                              {sw.phonics}
-                            </span>
-                          </div>
-                          <p className="text-xs text-slate-600 leading-snug">
-                            {sw.noteKo}
-                          </p>
-                          <div className="flex flex-wrap gap-1.5">
-                            {sw.sampleWords.map((w, wi) => {
-                              const sid = `g4sw-${sw.id}-${w}-${wi}`;
+                    return (
+                      <div className="space-y-4">
+                        {/* Horizontal Lesson Selector Pill Bar */}
+                        {textbookLessons.length > 0 && (
+                          <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap no-scrollbar pb-1">
+                            {textbookLessons.map((l) => {
+                              const isSelected =
+                                selectedTextbookLesson === l.lesson;
                               return (
                                 <button
-                                  key={`${w}-${wi}`}
+                                  key={l.lesson}
                                   type="button"
-                                  onClick={(e) => speak(w, sid, e)}
-                                  className={`px-2 py-0.5 rounded-lg border text-xs font-bold cursor-pointer font-english ${
-                                    activeSpeech === sid
-                                      ? "bg-amber-500 text-white border-amber-600"
-                                      : "bg-white text-slate-800 border-orange-200 hover:bg-amber-50"
+                                  title={`${l.chipLabel} · ${l.title}`}
+                                  onClick={() =>
+                                    handleSelectTextbookLesson(l.lesson)
+                                  }
+                                  className={`px-3 py-1.5 rounded-xl border text-xs sm:text-sm cursor-pointer shrink-0 transition-colors ${
+                                    isSelected
+                                      ? "bg-amber-500 text-white border-amber-600 font-bold shadow-2xs"
+                                      : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-amber-50 hover:border-amber-300 font-semibold"
                                   }`}
-                                  style={{ fontFamily: "'Fredoka', sans-serif" }}
                                 >
-                                  {w}
+                                  {l.chipLabel}
                                 </button>
                               );
                             })}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {(() => {
-                    const lessons = getGrade4PublisherLessons(selectedG4PhonicsPub);
-                    const hasPhonicsTags = lessons.some((l) => Boolean(l.phonics));
-                    return (
-                      <div className="space-y-3">
-                        {!hasPhonicsTags && selectedG4PhonicsPub !== "cheonjae-lee" && (
-                          <div className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-xs sm:text-sm text-slate-600">
-                            이 출판사는 단원별 음가 표기가 별도로 없어 단원별 핵심 단어로 발음을 연습해요.
+                            <button
+                              type="button"
+                              onClick={() => handleSelectTextbookLesson("all")}
+                              className={`px-3 py-1.5 rounded-xl border text-xs sm:text-sm cursor-pointer shrink-0 transition-colors ${
+                                selectedTextbookLesson === "all"
+                                  ? "bg-slate-800 text-white border-slate-900 font-bold shadow-2xs"
+                                  : "bg-white text-slate-600 border-slate-200 hover:bg-slate-100 font-semibold"
+                              }`}
+                            >
+                              전체 보기
+                            </button>
                           </div>
                         )}
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                          {lessons.map((l) => (
-                            <div
-                              key={`${l.publisherId}-L${l.lesson}`}
-                              className="rounded-2xl border border-slate-200 bg-slate-50/50 p-3.5 space-y-2"
-                            >
-                              <div className="flex items-center justify-between gap-2 flex-wrap">
-                                <span className="text-xs font-bold text-slate-800">
-                                  L{l.lesson} {l.title}
+
+                        {!hasPhonicsTags &&
+                          !(
+                            grade === 4 &&
+                            normalizedPublisher === "cheonjae-lee"
+                          ) && (
+                            <div className="rounded-xl bg-slate-50 border border-slate-200 px-4 py-2.5 text-xs sm:text-sm text-slate-600 leading-relaxed break-keep">
+                              이 교과서는 단원별 음가 표기가 별도로 없어 각 단원의 핵심 단어를 눌러 발음을 연습해요.
+                            </div>
+                          )}
+
+                        {/* Focused Single-Lesson View */}
+                        {selectedTextbookLesson !== "all" && activeLesson ? (
+                          <div className="rounded-2xl border-2 border-amber-200/80 bg-gradient-to-br from-amber-50/40 via-white to-slate-50/60 p-5 sm:p-6 space-y-5">
+                            <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-amber-100">
+                              <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                                <span className="px-3 py-1 rounded-xl bg-amber-500 text-white text-xs sm:text-sm font-bold whitespace-nowrap shadow-2xs">
+                                  {activeLesson.chipLabel}
                                 </span>
-                                {l.phonics && (
-                                  <span
-                                    className="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold font-english"
-                                    style={{ fontFamily: "'Fredoka', sans-serif" }}
-                                  >
-                                    {l.phonics}
-                                  </span>
-                                )}
+                                <h4
+                                  className="text-lg sm:text-xl font-bold text-slate-900 leading-snug font-english"
+                                  style={{ fontFamily: "'Fredoka', sans-serif" }}
+                                >
+                                  {activeLesson.title}
+                                </h4>
                               </div>
-                              <div className="flex flex-wrap gap-1">
-                                {l.keyWords.map((w) => {
-                                  const sid = `g4tp-${l.publisherId}-${l.lesson}-${w}`;
+                              {activeLesson.phonics && (
+                                <PhonemeBadgeGroup
+                                  phonicsTag={activeLesson.phonics}
+                                  scopeId={`single-${activeLesson.publisherId}-${activeLesson.lesson}`}
+                                  size="lg"
+                                  activeSpeech={activeSpeech}
+                                  onPlay={(badge, speechId, e) =>
+                                    speak(
+                                      badge.spokenText,
+                                      speechId,
+                                      e,
+                                      badge.speakOptions
+                                    )
+                                  }
+                                />
+                              )}
+                            </div>
+
+                            <div className="space-y-3">
+                              <div className="flex flex-wrap gap-2.5">
+                                {activeWords.map((item) => {
+                                  const sid = `tbph-${activeLesson.publisherId}-${activeLesson.lesson}-${item.word}`;
+                                  const isSpk = activeSpeech === sid;
                                   return (
                                     <button
-                                      key={w}
+                                      key={item.word}
                                       type="button"
-                                      onClick={(e) => speak(w, sid, e)}
-                                      className={`px-2 py-0.5 rounded-md border text-xs font-semibold cursor-pointer font-english ${
-                                        activeSpeech === sid
-                                          ? "bg-amber-500 text-white border-amber-600"
-                                          : "bg-white text-slate-700 border-slate-200 hover:bg-amber-50"
+                                      onClick={(e) => speak(item.word, sid, e)}
+                                      title={
+                                        item.isSupplement
+                                          ? "추가 연습 단어 (클릭해서 듣기)"
+                                          : "클릭해서 듣기"
+                                      }
+                                      className={`modu-tactile-btn px-4 py-2.5 rounded-xl border-2 text-base sm:text-lg font-semibold cursor-pointer font-english inline-flex items-center gap-2 transition-colors ${
+                                        isSpk
+                                          ? "bg-amber-500 text-white border-amber-600 shadow-sm"
+                                          : item.isSupplement
+                                          ? "bg-rose-50/60 text-slate-800 border-rose-200/90 border-dashed hover:bg-rose-50"
+                                          : "bg-white text-slate-800 border-slate-200 hover:bg-amber-50 hover:border-amber-300 shadow-2xs"
                                       }`}
                                       style={{ fontFamily: "'Fredoka', sans-serif" }}
                                     >
-                                      {w}
+                                      <Volume2
+                                        size={16}
+                                        className={
+                                          isSpk
+                                            ? "text-white animate-bounce"
+                                            : "text-amber-600"
+                                        }
+                                      />
+                                      <HighlightedPhonicsWord
+                                        word={item.word}
+                                        highlights={item.highlights}
+                                        isSpeaking={isSpk}
+                                      />
                                     </button>
                                   );
                                 })}
                               </div>
+
+                              {hasSupplements && (
+                                <p className="text-xs text-slate-500 break-keep">
+                                  점선 테두리는 같은 소리를 연습하는 추가 단어예요.
+                                </p>
+                              )}
                             </div>
-                          ))}
-                        </div>
+
+                            {/* Prev / Next Lesson Controls */}
+                            <div className="flex items-center justify-between gap-3 pt-3.5 border-t border-amber-100">
+                              <button
+                                type="button"
+                                disabled={activeLessonIdx <= 0}
+                                onClick={() => {
+                                  if (activeLessonIdx > 0) {
+                                    handleSelectTextbookLesson(
+                                      textbookLessons[activeLessonIdx - 1]
+                                        .lesson
+                                    );
+                                  }
+                                }}
+                                className="h-10 px-3.5 sm:px-4 rounded-xl bg-white hover:bg-amber-50 border-2 border-slate-200 hover:border-amber-300 text-xs sm:text-sm font-bold text-slate-700 disabled:opacity-40 disabled:hover:bg-white disabled:hover:border-slate-200 inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                              >
+                                <ChevronLeft size={16} />
+                                <span>이전 단원</span>
+                              </button>
+
+                              <span className="text-xs sm:text-sm font-bold text-slate-500">
+                                {activeLessonIdx + 1} / {textbookLessons.length}
+                              </span>
+
+                              <button
+                                type="button"
+                                disabled={
+                                  activeLessonIdx < 0 ||
+                                  activeLessonIdx >= textbookLessons.length - 1
+                                }
+                                onClick={() => {
+                                  if (
+                                    activeLessonIdx >= 0 &&
+                                    activeLessonIdx < textbookLessons.length - 1
+                                  ) {
+                                    handleSelectTextbookLesson(
+                                      textbookLessons[activeLessonIdx + 1]
+                                        .lesson
+                                    );
+                                  }
+                                }}
+                                className="h-10 px-3.5 sm:px-4 rounded-xl bg-amber-500 hover:bg-amber-600 border-2 border-amber-600 text-xs sm:text-sm font-bold text-white disabled:opacity-40 inline-flex items-center gap-1 cursor-pointer disabled:cursor-not-allowed transition-colors whitespace-nowrap shadow-2xs"
+                              >
+                                <span>다음 단원</span>
+                                <ChevronRight size={16} />
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          /* All-Lessons Overview Grid */
+                          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                            {textbookLessons.map((l) => (
+                              <div
+                                key={`${l.publisherId}-${l.lesson}`}
+                                className="rounded-2xl border-2 border-slate-200/80 bg-slate-50/50 p-4 space-y-2.5"
+                              >
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleSelectTextbookLesson(l.lesson)
+                                    }
+                                    className="text-left text-sm font-normal text-slate-900 hover:text-amber-700 leading-snug break-keep cursor-pointer"
+                                  >
+                                    <span className="inline-block mr-1.5 px-2 py-0.5 rounded-lg bg-white border border-slate-200 text-xs text-amber-800 whitespace-nowrap">
+                                      {l.chipLabel}
+                                    </span>
+                                    {l.title}
+                                  </button>
+                                  {l.phonics && (
+                                    <PhonemeBadgeGroup
+                                      phonicsTag={l.phonics}
+                                      scopeId={`all-${l.publisherId}-${l.lesson}`}
+                                      size="sm"
+                                      activeSpeech={activeSpeech}
+                                      onPlay={(badge, speechId, e) =>
+                                        speak(
+                                          badge.spokenText,
+                                          speechId,
+                                          e,
+                                          badge.speakOptions
+                                        )
+                                      }
+                                    />
+                                  )}
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {getPhonicsLessonWords(
+                                    l.keyWords,
+                                    l.phonics
+                                  ).map((item) => {
+                                    const sid = `tbph-${l.publisherId}-${l.lesson}-${item.word}`;
+                                    const isSpk = activeSpeech === sid;
+                                    return (
+                                      <button
+                                        key={item.word}
+                                        type="button"
+                                        onClick={(e) => speak(item.word, sid, e)}
+                                        title={
+                                          item.isSupplement
+                                            ? "추가 연습 단어 (클릭해서 듣기)"
+                                            : "클릭해서 듣기"
+                                        }
+                                        className={`px-2.5 py-1 rounded-lg border text-xs sm:text-[13px] font-semibold cursor-pointer font-english transition-colors ${
+                                          isSpk
+                                            ? "bg-amber-500 text-white border-amber-600"
+                                            : item.isSupplement
+                                            ? "bg-rose-50/60 text-slate-700 border-rose-200/80 border-dashed hover:bg-rose-50"
+                                            : "bg-white text-slate-700 border-slate-200 hover:bg-amber-50 hover:border-amber-300"
+                                        }`}
+                                        style={{
+                                          fontFamily: "'Fredoka', sans-serif",
+                                        }}
+                                      >
+                                        <HighlightedPhonicsWord
+                                          word={item.word}
+                                          highlights={item.highlights}
+                                          isSpeaking={isSpk}
+                                        />
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     );
                   })()}
-                </div>
+
+                  {grade === 4 && normalizedPublisher === "cheonjae-lee" && (
+                    <div className="pt-2 space-y-2.5">
+                      <div className="text-xs sm:text-sm font-bold text-orange-800">
+                        Sound World (천재(이) 부록 음가 모음)
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        {GRADE4_SOUND_WORLDS.map((sw) => (
+                          <div
+                            key={sw.id}
+                            className="rounded-2xl border-2 border-orange-200/80 bg-orange-50/50 p-4 space-y-2.5"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-orange-800 whitespace-nowrap">
+                                {sw.unit}
+                              </span>
+                              <PhonemeBadgeGroup
+                                phonicsTag={sw.phonics}
+                                scopeId={`sw-${sw.id}`}
+                                size="sm"
+                                activeSpeech={activeSpeech}
+                                onPlay={(badge, speechId, e) =>
+                                  speak(
+                                    badge.spokenText,
+                                    speechId,
+                                    e,
+                                    badge.speakOptions
+                                  )
+                                }
+                              />
+                            </div>
+                            <p className="text-xs sm:text-[13px] text-slate-600 leading-relaxed break-keep">
+                              {sw.noteKo}
+                            </p>
+                            <div className="flex flex-wrap gap-1.5">
+                              {Array.from(new Set(sw.sampleWords)).map(
+                                (w, wi) => {
+                                  const sid = `g4sw-${sw.id}-${w}-${wi}`;
+                                  const isSpk = activeSpeech === sid;
+                                  const highlights = findPhonicsHighlightRanges(
+                                    w,
+                                    sw.phonics
+                                  );
+                                  return (
+                                    <button
+                                      key={`${w}-${wi}`}
+                                      type="button"
+                                      onClick={(e) => speak(w, sid, e)}
+                                      className={`px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer font-english ${
+                                        isSpk
+                                          ? "bg-amber-500 text-white border-amber-600"
+                                          : "bg-white text-slate-800 border-orange-200 hover:bg-amber-50"
+                                      }`}
+                                      style={{
+                                        fontFamily: "'Fredoka', sans-serif",
+                                      }}
+                                    >
+                                      <HighlightedPhonicsWord
+                                        word={w}
+                                        highlights={highlights}
+                                        isSpeaking={isSpk}
+                                      />
+                                    </button>
+                                  );
+                                }
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
             </div>
-          )}
+          </section>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 sm:gap-7">
+          {/* Secondary Section: Helpful Phonics Rules for Active Grade */}
+          <section className="space-y-5 pt-2 border-t-2 border-dashed border-amber-200/80">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-3 pt-4">
+              <div className="space-y-1">
+                <h3 className="text-xl sm:text-2xl font-normal text-slate-900 leading-snug break-keep">
+                  Helpful Phonics for Grade {grade}! · {grade}학년 필수 파닉스
+                </h3>
+                <p className="text-sm text-slate-600 leading-relaxed break-keep">
+                  {tGrade(
+                    grade,
+                    "교과서 단어를 쉽게 읽는 데 꼭 도움이 되는 대표 규칙들을 모았어요.",
+                    "교과서 외에 꼭 알아두면 좋은 대표 파닉스 규칙을 주제별로 살펴보세요.",
+                    "Core phonics & word-part patterns that help you read new English words faster."
+                  )}
+                </p>
+              </div>
+            </div>
+
+            {/* Category Filter Pills scoped to Secondary Grade Rules Section */}
+            <div className="flex flex-wrap items-center gap-2">
+              {categories.map((cat) => {
+                const isSelected = selectedCategory === cat.key;
+                return (
+                  <button
+                    key={cat.key}
+                    onClick={() => setSelectedCategory(cat.key)}
+                    className={`modu-tactile-btn h-10 px-4 rounded-xl text-sm sm:text-[15px] flex items-center gap-1.5 border-2 cursor-pointer whitespace-nowrap ${
+                      isSelected
+                        ? theme.pillActive
+                        : "bg-white border-slate-200 text-slate-700 hover:bg-amber-50 hover:border-amber-200"
+                    }`}
+                  >
+                    <span>{cat.emoji}</span>
+                    <span>
+                      {tGrade(
+                        grade,
+                        cat.labelKo,
+                        cat.labelBilingual,
+                        cat.labelEn
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 sm:gap-7">
             {filteredRules.map((rule) => {
             const isRuleSpeaking = activeSpeech === `rule-${rule.id}`;
             return (
@@ -889,7 +1722,7 @@ export default function PhonicsModule({
                       >
                         <Volume2
                           size={16}
-                          className={isRuleSpeaking ? "animate-bounce" : ""}
+                          className={isRuleSpeaking ? "motion-safe:animate-bounce" : ""}
                         />
                         <span>
                           {tGrade(
@@ -958,7 +1791,7 @@ export default function PhonicsModule({
                               <Volume2
                                 size={13}
                                 className={
-                                  isSpeakingWord ? "animate-bounce" : ""
+                                  isSpeakingWord ? "motion-safe:animate-bounce" : ""
                                 }
                               />
                               <span>
@@ -1020,16 +1853,61 @@ export default function PhonicsModule({
             );
           })}
           </div>
+          </section>
         </div>
       )}
 
       {/* ═════════════════════════════════════════════════════════════ */}
-      {/* TAB 2: INTERACTIVE SOUND & BLENDING PRACTICE LAB              */}
+      {/* TAB 2: INTERACTIVE SOUND & BLENDING PRACTICE LAB (1 at a time)*/}
       {/* ═════════════════════════════════════════════════════════════ */}
       {activeTab === "practice" && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-7">
+        <div className="max-w-3xl mx-auto space-y-5">
+          {/* Segmented Activity Switcher */}
+          <div className="bg-white p-2 rounded-2xl border-2 border-amber-200/90 shadow-xs grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setPracticeActivity("blending")}
+              className={`modu-tactile-btn h-11 px-3 rounded-xl text-sm sm:text-base flex items-center justify-center gap-2 cursor-pointer border-2 whitespace-nowrap ${
+                practiceActivity === "blending"
+                  ? "bg-amber-400 text-amber-950 border-amber-500 shadow-2xs"
+                  : "bg-amber-50/50 border-transparent text-slate-600 hover:bg-amber-50"
+              }`}
+            >
+              <Puzzle size={17} />
+              <span>
+                {tGrade(
+                  grade,
+                  "실습 1 · 소리 조각 합치기",
+                  "Step-by-Step Blending",
+                  "Activity 1 · Chunk Blender"
+                )}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPracticeActivity("quiz")}
+              className={`modu-tactile-btn h-11 px-3 rounded-xl text-sm sm:text-base flex items-center justify-center gap-2 cursor-pointer border-2 whitespace-nowrap ${
+                practiceActivity === "quiz"
+                  ? "bg-indigo-600 text-white border-indigo-700 shadow-2xs"
+                  : "bg-indigo-50/40 border-transparent text-slate-600 hover:bg-indigo-50"
+              }`}
+            >
+              <Headphones size={17} />
+              <span>
+                {tGrade(
+                  grade,
+                  "실습 2 · 소리 듣고 패턴 찾기",
+                  "Sound & Pattern Match",
+                  "Activity 2 · Ear Quiz"
+                )}
+              </span>
+            </button>
+          </div>
+
           {/* Exercise 1: Interactive Step-by-Step Chunk Blender */}
-          {activePracticeRule && activePracticeExample && (
+          {practiceActivity === "blending" &&
+            activePracticeRule &&
+            activePracticeExample && (
             <div
               className={`bg-white rounded-3xl border-2 p-6 sm:p-8 shadow-xs flex flex-col justify-between gap-6 ${theme.cardBorder}`}
             >
@@ -1112,6 +1990,8 @@ export default function PhonicsModule({
                         type="button"
                         onClick={() => handleTapChunk(chunk, idx)}
                         className={`modu-tactile-btn min-w-[88px] px-6 py-4 rounded-2xl border-2 text-2xl sm:text-3xl font-bold cursor-pointer font-english transition-all ${
+                          activeSpeech === `chunk-${idx}` ? "ring-4 ring-amber-300 animate-pulse " : ""
+                        }${
                           isTapped
                             ? `${theme.chunkHighlightBg} border-transparent shadow-md scale-105`
                             : isHighlight
@@ -1188,7 +2068,7 @@ export default function PhonicsModule({
           )}
 
           {/* Exercise 2: Sound-Pattern Ear Training Challenge */}
-          {currentQuizItem && (
+          {practiceActivity === "quiz" && currentQuizItem && (
             <div
               className={`bg-white rounded-3xl border-2 p-6 sm:p-8 shadow-xs flex flex-col justify-between gap-6 ${theme.cardBorder}`}
             >
@@ -1314,13 +2194,17 @@ export default function PhonicsModule({
       {/* TAB 3: A–Z ALPHABET FLASHCARDS & STROKE ORDER GUIDE (Gr 3–4)  */}
       {/* ═════════════════════════════════════════════════════════════ */}
       {activeTab === "alphabet" && grade <= 4 && (
-        <div className="space-y-6">
+        <div className={isCompactStrokeMode ? "space-y-2" : "space-y-6"}>
           {/* Sub-Bar for A–Z Cards vs Stroke Order */}
-          <div className="bg-white p-5 sm:p-6 rounded-3xl border border-amber-200 shadow-xs flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-2">
+          <div
+            className={`bg-white ${
+              isCompactStrokeMode ? "px-3.5 py-2" : "p-5 sm:p-6"
+            } rounded-3xl border border-amber-200 shadow-xs flex flex-wrap items-center justify-between gap-2.5`}
+          >
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 onClick={() => setAlphabetSubView("flashcards")}
-                className={`modu-tactile-btn h-11 px-4 rounded-xl text-sm sm:text-base flex items-center gap-2 cursor-pointer border-2 ${
+                className={`modu-tactile-btn ${isCompactStrokeMode ? "h-9 px-3.5" : "h-11 px-4"} rounded-xl text-sm sm:text-base flex items-center gap-2 cursor-pointer border-2 ${
                   alphabetSubView === "flashcards"
                     ? "bg-amber-400 text-amber-950 border-amber-500 shadow-2xs"
                     : "bg-amber-50/70 border-amber-200 text-slate-700"
@@ -1337,8 +2221,26 @@ export default function PhonicsModule({
                 </span>
               </button>
               <button
+                onClick={() => setAlphabetSubView("write")}
+                className={`modu-tactile-btn ${isCompactStrokeMode ? "h-9 px-3.5" : "h-11 px-4"} rounded-xl text-sm sm:text-base flex items-center gap-2 cursor-pointer border-2 ${
+                  alphabetSubView === "write"
+                    ? "bg-emerald-500 text-white border-emerald-600 shadow-2xs"
+                    : grade === 3
+                    ? "bg-emerald-50 border-emerald-300 text-emerald-900 hover:bg-emerald-100"
+                    : "bg-amber-50/70 border-amber-200 text-slate-700"
+                }`}
+              >
+                <PenTool size={17} />
+                <span>알파벳 쓰기</span>
+                {grade === 3 && alphabetSubView !== "write" && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-emerald-500 text-white text-[10px] font-bold leading-none">
+                    NEW
+                  </span>
+                )}
+              </button>
+              <button
                 onClick={() => setAlphabetSubView("strokeOrder")}
-                className={`modu-tactile-btn h-11 px-4 rounded-xl text-sm sm:text-base flex items-center gap-2 cursor-pointer border-2 ${
+                className={`modu-tactile-btn ${isCompactStrokeMode ? "h-9 px-3.5" : "h-11 px-4"} rounded-xl text-sm sm:text-base flex items-center gap-2 cursor-pointer border-2 ${
                   alphabetSubView === "strokeOrder"
                     ? "bg-indigo-600 text-white border-indigo-700 shadow-2xs"
                     : "bg-amber-50/70 border-amber-200 text-slate-700"
@@ -1416,7 +2318,7 @@ export default function PhonicsModule({
                           "bg-rose-50/90 border-2 border-rose-200 text-rose-950",
                         chipClass:
                           "bg-white/90 border border-rose-200 text-rose-800",
-                        heading: "💡 모음 (Vowel)이란? — A, E, I, O, U (5개)",
+                        heading: "🍯 모음 (Vowel)이란? — A, E, I, O, U (5개)",
                         body: tGrade(
                           grade,
                           "한글의 'ㅏ, ㅔ, ㅣ, ㅗ, ㅓ'처럼 입을 열고 시원하게 소리를 내는 글자예요! 영어 단어에도 한글처럼 모음이 꼭 들어가서 단어를 만들어요.",
@@ -1431,7 +2333,7 @@ export default function PhonicsModule({
                         chipClass:
                           "bg-white/90 border border-indigo-200 text-indigo-800",
                         heading:
-                          "💡 자음 (Consonant)이란? — 모음 5개를 뺀 나머지 21개",
+                          "🍯 자음 (Consonant)이란? — 모음 5개를 뺀 나머지 21개",
                         body: tGrade(
                           grade,
                           "한글의 'ㄱ, ㄴ, ㄷ, ㅁ, ㅂ, ㅅ'처럼 입술이나 혀를 써서 내는 글자예요! 모음(A, E, I, O, U)과 만나야 단어 소리가 완성돼요.",
@@ -1542,7 +2444,7 @@ export default function PhonicsModule({
                             <Volume2
                               size={20}
                               className={
-                                isSpeakingFront ? "animate-bounce" : ""
+                                isSpeakingFront ? "motion-safe:animate-bounce" : ""
                               }
                             />
                           </button>
@@ -1613,7 +2515,7 @@ export default function PhonicsModule({
                           >
                             <Volume2
                               size={20}
-                              className={isSpeakingBack ? "animate-bounce" : ""}
+                              className={isSpeakingBack ? "motion-safe:animate-bounce" : ""}
                             />
                           </button>
                         </div>
@@ -1624,35 +2526,34 @@ export default function PhonicsModule({
               })}
               </div>
             </div>
+          ) : alphabetSubView === "write" ? (
+            <LetterTracing
+              studentNickname={studentNickname}
+              voiceGender={voiceGender}
+            />
           ) : (
-            <div className="space-y-6 animate-fadeIn">
-              {/* 26-Letter Pair Quick Selector Bar (Aa ~ Zz) */}
-              <div className="bg-white p-5 rounded-3xl border border-indigo-200/90 shadow-xs space-y-3">
+            <div className="space-y-3 animate-fadeIn">
+              {/* Compact 26-Letter Pair Quick Selector Bar (Aa ~ Zz) — No Auto-Play */}
+              <div className="bg-white px-4 py-3 rounded-3xl border border-indigo-200/90 shadow-xs space-y-2">
                 <div className="flex items-center justify-between flex-wrap gap-2">
-                  <div className="text-xs sm:text-sm font-black text-indigo-950 flex items-center gap-1.5">
+                  <div className="text-xs sm:text-sm font-normal text-indigo-950 flex items-center gap-1.5">
                     <PenTool size={15} className="text-indigo-600" />
                     <span>알파벳 선택 (A a ~ Z z)</span>
                   </div>
-                  <span className="text-xs font-bold text-slate-500">
-                    글자를 누르면 쓰는 순서를 볼 수 있어요!
+                  <span className="text-xs text-slate-500">
+                    상자를 직접 눌러야 쓰는 순서가 움직여요!
                   </span>
                 </div>
 
-                <div className="grid grid-cols-6 sm:grid-cols-9 md:grid-cols-13 gap-1.5">
+                <div className="grid grid-cols-9 sm:grid-cols-13 gap-1">
                   {alphabet.map((lt) => {
                     const isSelected = selectedStrokeLetter === lt;
                     const isVowel = VOWELS.has(lt);
                     return (
                       <button
                         key={lt}
-                        onClick={() => {
-                          setSelectedStrokeLetter(lt);
-                          speak(lt.toLowerCase(), `stroke-nav-${lt}`, undefined, {
-                            phonicsKind: "letter",
-                            phonicsSlug: lt.toLowerCase(),
-                          });
-                        }}
-                        className={`py-2 px-1 rounded-xl font-black text-xs sm:text-sm transition-all border flex items-baseline justify-center gap-0.5 cursor-pointer ${
+                        onClick={() => setSelectedStrokeLetter(lt)}
+                        className={`py-1.5 px-0.5 rounded-lg font-bold text-xs sm:text-[13px] transition-all border flex items-baseline justify-center gap-0.5 cursor-pointer ${
                           isSelected
                             ? "bg-indigo-600 text-white border-indigo-600 shadow-xs scale-105"
                             : isVowel
@@ -1671,23 +2572,23 @@ export default function PhonicsModule({
               </div>
 
               {/* Featured Letter Pair Side-by-Side Capital & Lowercase Stroke Detail */}
-              <div className="bg-gradient-to-br from-indigo-50/80 via-white to-sky-50/80 border-2 border-indigo-200 rounded-3xl p-5 sm:p-6 shadow-xs space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-indigo-100">
-                  <div className="flex items-center gap-3">
-                    <div className="px-4 py-2 rounded-2xl bg-indigo-600 text-white font-black text-2xl sm:text-3xl tracking-tight shadow-sm flex items-baseline gap-1.5">
+              <div className="bg-gradient-to-br from-indigo-50/80 via-white to-sky-50/80 border-2 border-indigo-200 rounded-3xl px-4 sm:px-5 py-3.5 sm:py-4 shadow-xs space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-indigo-100">
+                  <div className="flex items-center gap-2.5">
+                    <div className="px-3.5 py-1 rounded-2xl bg-indigo-600 text-white font-bold text-2xl tracking-tight shadow-sm flex items-baseline gap-1.5">
                       <span>{currentPairStroke.letter}</span>
-                      <span className="text-xl sm:text-2xl text-indigo-200">
+                      <span className="text-lg text-indigo-200">
                         {currentPairStroke.lower}
                       </span>
                     </div>
-                    <div>
-                      <h3 className="text-base sm:text-xl font-black text-slate-900">
+                    <div className="flex items-baseline gap-2.5 flex-wrap">
+                      <h3 className="text-base sm:text-lg font-normal text-slate-900">
                         {currentPairStroke.letter} · {currentPairStroke.lower}{" "}
                         따라 쓰기
                       </h3>
-                      <p className="text-xs text-slate-500 font-semibold">
+                      <p className="text-xs sm:text-sm text-slate-600">
                         {alphabetData[selectedStrokeLetter].emoji}{" "}
-                        <strong>
+                        <strong className="font-english">
                           {alphabetData[selectedStrokeLetter].example}
                         </strong>{" "}
                         ({alphabetData[selectedStrokeLetter].korean})
@@ -1695,7 +2596,7 @@ export default function PhonicsModule({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5">
                     <button
                       onClick={() =>
                         speak(
@@ -1708,7 +2609,7 @@ export default function PhonicsModule({
                           }
                         )
                       }
-                      className="px-3.5 py-2 rounded-xl bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-black flex items-center gap-1.5 shadow-2xs cursor-pointer"
+                      className="h-9 px-3 rounded-xl bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs sm:text-sm flex items-center gap-1.5 shadow-2xs cursor-pointer whitespace-nowrap"
                     >
                       <Volume2 size={15} />
                       <span>소리 듣기</span>
@@ -1737,38 +2638,39 @@ export default function PhonicsModule({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                  <div className="bg-white rounded-2xl border border-indigo-200/80 p-4 sm:p-5 shadow-2xs space-y-4">
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <div className="bg-white rounded-2xl border border-indigo-200/80 p-3.5 sm:p-4 shadow-2xs space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <span className="inline-flex items-center gap-2 text-sm sm:text-base font-black text-indigo-950">
+                      <span className="inline-flex items-center gap-2 text-sm sm:text-base font-normal text-indigo-950">
                         <span className="px-2.5 py-0.5 rounded-lg bg-indigo-100 text-indigo-800 text-xs">
                           대문자
                         </span>
-                        <span className="text-lg">
+                        <span className="text-lg font-bold font-english">
                           {currentPairStroke.letter}
                         </span>
                       </span>
-                      <span className="text-xs font-black text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-lg border border-indigo-100">
+                      <span className="text-xs text-indigo-700 bg-indigo-50 px-2.5 py-0.5 rounded-lg border border-indigo-100">
                         {currentPairStroke.upperStroke.strokesCount}획
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
-                      <div className="sm:col-span-5 bg-slate-50/70 border-2 border-dashed border-indigo-200 rounded-2xl p-3 flex flex-col items-center justify-center">
-                        <FourLineStrokeSvg
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 items-center">
+                      <div className="sm:col-span-6 bg-slate-50/70 border-2 border-dashed border-indigo-200 rounded-2xl p-2.5 flex flex-col items-center justify-center">
+                        <StrokeBox
+                          key={`upper-${currentPairStroke.letter}`}
                           strokeData={currentPairStroke.upperStroke}
-                          size="large"
+                          tone="indigo"
                         />
                       </div>
 
-                      <div className="sm:col-span-7 space-y-2">
+                      <div className="sm:col-span-6 space-y-1.5">
                         {currentPairStroke.upperStroke.steps.map((st, idx) => (
                           <div
                             key={st.num}
-                            className="bg-slate-50/80 px-3 py-2.5 rounded-xl border border-slate-200/80 flex items-center gap-2.5"
+                            className="bg-slate-50/80 px-2.5 py-2 rounded-xl border border-slate-200/80 flex items-center gap-2"
                           >
                             <span
-                              className="w-6 h-6 rounded-full text-white font-black text-xs flex items-center justify-center shrink-0"
+                              className="w-6 h-6 rounded-full text-white font-bold text-xs flex items-center justify-center shrink-0"
                               style={{
                                 backgroundColor:
                                   BADGE_COLORS[idx % BADGE_COLORS.length],
@@ -1776,10 +2678,10 @@ export default function PhonicsModule({
                             >
                               {st.num}
                             </span>
-                            <span className="w-6 h-6 rounded-lg bg-indigo-100/80 text-indigo-700 font-black text-sm flex items-center justify-center shrink-0">
+                            <span className="w-6 h-6 rounded-lg bg-indigo-100/80 text-indigo-700 font-bold text-sm flex items-center justify-center shrink-0">
                               {st.direction}
                             </span>
-                            <span className="text-sm font-black text-slate-800">
+                            <span className="text-xs sm:text-sm text-slate-800 break-keep">
                               {st.desc}
                             </span>
                           </div>
@@ -1788,37 +2690,38 @@ export default function PhonicsModule({
                     </div>
                   </div>
 
-                  <div className="bg-white rounded-2xl border border-indigo-200/80 p-4 sm:p-5 shadow-2xs space-y-4">
+                  <div className="bg-white rounded-2xl border border-indigo-200/80 p-3.5 sm:p-4 shadow-2xs space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <span className="inline-flex items-center gap-2 text-sm sm:text-base font-black text-indigo-950">
+                      <span className="inline-flex items-center gap-2 text-sm sm:text-base font-normal text-indigo-950">
                         <span className="px-2.5 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 text-xs">
                           소문자
                         </span>
-                        <span className="text-lg">
+                        <span className="text-lg font-bold font-english">
                           {currentPairStroke.lower}
                         </span>
                       </span>
-                      <span className="text-xs font-black text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-100">
+                      <span className="text-xs text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-lg border border-emerald-100">
                         {currentPairStroke.lowerStroke.strokesCount}획
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
-                      <div className="sm:col-span-5 bg-slate-50/70 border-2 border-dashed border-emerald-200 rounded-2xl p-3 flex flex-col items-center justify-center">
-                        <FourLineStrokeSvg
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 items-center">
+                      <div className="sm:col-span-6 bg-slate-50/70 border-2 border-dashed border-emerald-200 rounded-2xl p-2.5 flex flex-col items-center justify-center">
+                        <StrokeBox
+                          key={`lower-${currentPairStroke.letter}`}
                           strokeData={currentPairStroke.lowerStroke}
-                          size="large"
+                          tone="emerald"
                         />
                       </div>
 
-                      <div className="sm:col-span-7 space-y-2">
+                      <div className="sm:col-span-6 space-y-1.5">
                         {currentPairStroke.lowerStroke.steps.map((st, idx) => (
                           <div
                             key={st.num}
-                            className="bg-slate-50/80 px-3 py-2.5 rounded-xl border border-slate-200/80 flex items-center gap-2.5"
+                            className="bg-slate-50/80 px-2.5 py-2 rounded-xl border border-slate-200/80 flex items-center gap-2"
                           >
                             <span
-                              className="w-6 h-6 rounded-full text-white font-black text-xs flex items-center justify-center shrink-0"
+                              className="w-6 h-6 rounded-full text-white font-bold text-xs flex items-center justify-center shrink-0"
                               style={{
                                 backgroundColor:
                                   BADGE_COLORS[idx % BADGE_COLORS.length],
@@ -1826,10 +2729,10 @@ export default function PhonicsModule({
                             >
                               {st.num}
                             </span>
-                            <span className="w-6 h-6 rounded-lg bg-emerald-100/80 text-emerald-700 font-black text-sm flex items-center justify-center shrink-0">
+                            <span className="w-6 h-6 rounded-lg bg-emerald-100/80 text-emerald-700 font-bold text-sm flex items-center justify-center shrink-0">
                               {st.direction}
                             </span>
-                            <span className="text-sm font-black text-slate-800">
+                            <span className="text-xs sm:text-sm text-slate-800 break-keep">
                               {st.desc}
                             </span>
                           </div>
@@ -1839,8 +2742,8 @@ export default function PhonicsModule({
                   </div>
                 </div>
 
-                <div className="bg-amber-50/90 border border-amber-200 rounded-2xl px-4 py-3 text-xs sm:text-sm text-amber-950 font-bold flex items-center gap-2">
-                  <span className="text-base">💡</span>
+                <div className="bg-amber-50/90 border border-amber-200 rounded-2xl px-4 py-2 text-xs sm:text-sm text-amber-950 flex items-center gap-2 break-keep">
+                  <span className="text-base">🍯</span>
                   <span>{currentPairStroke.koreanTip}</span>
                 </div>
               </div>

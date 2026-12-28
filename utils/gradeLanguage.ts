@@ -133,6 +133,8 @@ export interface GradeUiCopy {
       mazeDesc: string;
       snakeTitle: string;
       snakeDesc: string;
+      soundpopTitle: string;
+      soundpopDesc: string;
     };
     customDecksHeading: string;
     createDeckLink: string;
@@ -144,6 +146,7 @@ export interface GradeUiCopy {
       quiz: string;
       maze: string;
       snake: string;
+      soundpop: string;
     };
     pairsPromptDefault: string;
     leftColHeader: string;
@@ -168,10 +171,10 @@ export function getGradeUiCopy(grade: Grade): GradeUiCopy {
       nav: {
         home: "홈",
         phonics: "파닉스",
-        vocabulary: "단어장",
+        vocabulary: "단어",
         sentences: "문장 패턴",
         game: "게임",
-        myWordbook: "나만의 단어장",
+        myWordbook: "내 단어장",
         voiceFemale: "여성",
         voiceMale: "남성",
         gradeLabel: "학년 선택:",
@@ -211,8 +214,8 @@ export function getGradeUiCopy(grade: Grade): GradeUiCopy {
         game: {
           title: "단어 오락실",
           subtitle: "Word Games",
-          desc: "짝맞추기, 퀴즈쇼, 미로 탈출, 단어 뱀 게임으로 단어를 재미있게 복습해요!",
-          tag: "4가지 미니게임",
+          desc: "짝맞추기, 퀴즈쇼, 미로 탈출, 단어 뱀, 사운드 팝으로 재미있게 복습해요!",
+          tag: "5가지 미니게임",
           cta: "게임하러 가기",
         },
       },
@@ -263,13 +266,15 @@ export function getGradeUiCopy(grade: Grade): GradeUiCopy {
         currentDeckBadge: (label, count) => `현재 선택: ${label} (${count}단어)`,
         modes: {
           pairsTitle: "짝꿍 카드 연결하기",
-          pairsDesc: "왼쪽 영어 단어와 오른쪽 한국어 뜻 짝 맞추기",
+          pairsDesc: "왼쪽 영어 단어와 오른쪽 한국어 뜻 짝을 맞춰요",
           quizTitle: "4지선다 퀴즈쇼",
-          quizDesc: "타이머 · 연속 정답 🔥 · 스피드 보너스 라운드",
-          mazeTitle: "학교 복도 미로 추격전",
-          mazeDesc: "움직이는 장애물을 피해 정답 단어 타일 찾기",
-          snakeTitle: "단어 뱀 (Word Snake)",
+          quizDesc: "시간 안에 정답을 고르고 연속 정답에 도전해요",
+          mazeTitle: "학교 복도 미로 탈출",
+          mazeDesc: "움직이는 장애물을 피해 정답 단어 타일을 찾아요",
+          snakeTitle: "단어 뱀 게임",
           snakeDesc: "귀여운 애벌레로 정답 영어 단어를 먹고 길어져요",
+          soundpopTitle: "사운드 팝 파닉스",
+          soundpopDesc: "단어 소리를 듣고 빠진 파닉스 소리를 맞춰요",
         },
         customDecksHeading: "나만의 단어장으로 게임하기",
         createDeckLink: "+ 단어장 만들기 / 단어 추가",
@@ -281,6 +286,7 @@ export function getGradeUiCopy(grade: Grade): GradeUiCopy {
           quiz: "🎯 4지선다",
           maze: "🐥 미로",
           snake: "🐛 단어뱀",
+          soundpop: "🫧 사운드팝",
         },
         pairsPromptDefault: "영어 카드를 한국어 뜻 위에 끌어다 놓아보세요! (반대로도 가능해요 ✋)",
         leftColHeader: "🇺🇸 영어 단어",
@@ -304,10 +310,10 @@ export function getGradeUiCopy(grade: Grade): GradeUiCopy {
       nav: {
         home: "Home 홈",
         phonics: "Phonics 파닉스",
-        vocabulary: "Vocab 단어장",
+        vocabulary: "Vocab 단어",
         sentences: "Sentences 문장",
         game: "Games 게임",
-        myWordbook: "My Words 단어장",
+        myWordbook: "My Words 내 단어장",
         voiceFemale: "Female 여성",
         voiceMale: "Male 남성",
         gradeLabel: "Grade 학년:",
@@ -358,8 +364,8 @@ export function getGradeUiCopy(grade: Grade): GradeUiCopy {
         game: {
           title: "Mini-Games",
           subtitle: "단어 오락실",
-          desc: "Play Match, Quiz, Maze & Word Snake! 4가지 게임으로 재미있게 복습해요!",
-          tag: "4 Games · 미니게임",
+          desc: "Play Match, Quiz, Maze, Snake & Sound Pop! 5가지 게임으로 재미있게 복습해요!",
+          tag: "5 Games · 미니게임",
           cta: "Play! · 게임 시작",
         },
       },
@@ -412,13 +418,15 @@ export function getGradeUiCopy(grade: Grade): GradeUiCopy {
         currentDeckBadge: (label, count) => `Selected 선택: ${label} (${count} words)`,
         modes: {
           pairsTitle: "Pair Match · 짝꿍 카드 연결",
-          pairsDesc: "Match English words with Korean meanings!",
+          pairsDesc: "Match English & Korean! 영어 단어와 한국어 뜻을 맞춰요!",
           quizTitle: "Quiz Show · 4지선다 퀴즈쇼",
-          quizDesc: "Beat the timer, build streaks 🔥 & bonus rounds!",
-          mazeTitle: "Maze Chase · 미로 추격전",
-          mazeDesc: "Dodge obstacles & touch the matching English word!",
+          quizDesc: "Beat the timer & build streaks! 시간 안에 연속 정답에 도전해요!",
+          mazeTitle: "Maze Chase · 미로 탈출",
+          mazeDesc: "Dodge obstacles & reach the word! 장애물을 피해 정답 단어를 찾아요!",
           snakeTitle: "Word Snake · 단어 뱀 게임",
-          snakeDesc: "Eat the matching English word to grow longer!",
+          snakeDesc: "Eat the matching word to grow! 정답 영어 단어를 먹고 길어져요!",
+          soundpopTitle: "Sound Pop · 사운드 팝",
+          soundpopDesc: "Pop the missing sound! 빠진 파닉스 소리를 맞춰요!",
         },
         customDecksHeading: "My Custom Wordbooks · 나만의 단어장",
         createDeckLink: "+ Manage Wordbooks · 단어장 관리",
@@ -430,6 +438,7 @@ export function getGradeUiCopy(grade: Grade): GradeUiCopy {
           quiz: "🎯 Quiz 퀴즈",
           maze: "🐥 Maze 미로",
           snake: "🐛 Snake 단어뱀",
+          soundpop: "🫧 Sound Pop 사운드팝",
         },
         pairsPromptDefault: "Drag an English word onto its Korean meaning (or vice versa)! 카드를 끌어다 짝을 맞춰요! ✋",
         leftColHeader: "🇺🇸 English Word · 영어 단어",
@@ -456,7 +465,7 @@ export function getGradeUiCopy(grade: Grade): GradeUiCopy {
       vocabulary: "Vocabulary",
       sentences: "Sentences",
       game: "Arcade",
-      myWordbook: "My Wordbook",
+      myWordbook: "My Words",
       voiceFemale: "Female",
       voiceMale: "Male",
       gradeLabel: "Grade:",
@@ -495,9 +504,9 @@ export function getGradeUiCopy(grade: Grade): GradeUiCopy {
       },
       game: {
         title: "Mini-Games",
-        subtitle: "4 Fun Word Games",
-        desc: "Play Pair Match, Quiz Show, Maze Chase, and Word Snake to review words!",
-        tag: "4 Fun Games",
+        subtitle: "5 Fun Word Games",
+        desc: "Play Pair Match, Quiz Show, Maze Chase, Word Snake, and Sound Pop to review!",
+        tag: "5 Fun Games",
         cta: "Play Games",
       },
     },
@@ -549,14 +558,16 @@ export function getGradeUiCopy(grade: Grade): GradeUiCopy {
       step2Title: "2. Select Your Arcade Mode",
       currentDeckBadge: (label, count) => `Active Deck: ${label} (${count} words)`,
       modes: {
-        pairsTitle: "Pair Match Challenge",
-        pairsDesc: "Connect each English word with its matching meaning",
-        quizTitle: "4-Choice Quiz Show",
-        quizDesc: "Beat the countdown timer, build streaks 🔥 & bonus rounds",
-        mazeTitle: "Word Maze Chase",
-        mazeDesc: "Navigate the school hallway maze to reach the target word",
-        snakeTitle: "Word Snake Arena",
-        snakeDesc: "Steer the caterpillar into the right English word to grow!",
+        pairsTitle: "Pair Match",
+        pairsDesc: "Connect each English word with its matching meaning.",
+        quizTitle: "Quiz Show",
+        quizDesc: "Beat the timer and build a winning streak.",
+        mazeTitle: "Maze Chase",
+        mazeDesc: "Dodge monsters and run to the right English word.",
+        snakeTitle: "Word Snake",
+        snakeDesc: "Steer the snake to eat the right word and grow!",
+        soundpopTitle: "Sound Pop",
+        soundpopDesc: "Pop the missing phonics sound to complete each word!",
       },
       customDecksHeading: "Play with My Custom Wordbooks",
       createDeckLink: "+ Create or Edit Wordbooks",
@@ -569,6 +580,7 @@ export function getGradeUiCopy(grade: Grade): GradeUiCopy {
         quiz: "🎯 Quiz Show",
         maze: "🐥 Maze Chase",
         snake: "🐛 Word Snake",
+        soundpop: "🫧 Sound Pop",
       },
       pairsPromptDefault: "Drag each English card onto its matching Korean card (or vice versa)! ✋",
       leftColHeader: "🇺🇸 English Vocabulary",

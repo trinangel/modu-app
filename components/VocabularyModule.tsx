@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
+import ListenFirstToggle from "@/components/ListenFirstToggle";
 import {
   Star,
   BookOpen,
@@ -55,6 +56,19 @@ import { GRADE6_SUPPORT_WORD_META } from "@/data/grade6Vocab";
 import { speakText } from "@/lib/tts";
 import VocabCard from "./VocabCard";
 import { getGradeUiCopy, tGrade } from "@/utils/gradeLanguage";
+import { useAnimalBuddy, type BuddyMood } from "@/components/AnimalBuddy";
+import {
+  MicroSessionBar,
+  MicroSetCelebrationCard,
+} from "@/components/MicroSessionBar";
+import {
+  chunkIntoMicroSets,
+  MICRO_PRAISE_POOL,
+  MICRO_RETRY_POOL,
+  pickNonRepeating,
+  pickSetCheer,
+} from "@/lib/microSession";
+import { playChime } from "@/lib/soundChimes";
 
 interface Props {
   grade: Grade;
@@ -68,6 +82,7 @@ interface Props {
   selectedPublisher?: PublisherId | "all";
   onOpenTextbookPicker?: () => void;
   onSelectPublisher?: (pub: PublisherId | "all") => void;
+  studentNickname?: string | null;
 }
 
 const UNIFIED_PUBLISHER_STORAGE_KEY = "modu-textbook-publisher";
@@ -198,28 +213,86 @@ export default function VocabularyModule({
   selectedPublisher: selectedPublisherProp,
   onOpenTextbookPicker,
   onSelectPublisher,
+  studentNickname = null,
 }: Props) {
   // Dual filtering: Grade filter & Topic Category filter
+  const [vocabTab, setVocabTab] = useState<"textbook" | "support">("textbook");
   const [selectedGrade, setSelectedGrade] = useState<Grade | "all">(grade);
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [cardIndex, setCardIndex] = useState(0);
   const [viewMode, setViewMode] = useState<"grid" | "flashcard">("grid");
   const [globalFlipped, setGlobalFlipped] = useState<boolean>(false);
-  const [isFilterOpen, setIsFilterOpen] = useState<boolean>(true);
   const [internalPublisher, setInternalPublisher] = useState<PublisherId | "all">("all");
   const selectedPublisher = selectedPublisherProp ?? internalPublisher;
   const [selectedLessonNo, setSelectedLessonNo] = useState<number | "all">("all");
   const [activeMissingWord, setActiveMissingWord] = useState<string | null>(null);
   const [showMissingWords, setShowMissingWords] = useState<boolean>(false);
-  const [isTopicOpen, setIsTopicOpen] = useState<boolean>(true);
-  const [isSupportOpen, setIsSupportOpen] = useState<boolean>(false);
+  const [isTopicOpen, setIsTopicOpen] = useState<boolean>(false);
   const [includeEarlierSupport, setIncludeEarlierSupport] = useState<boolean>(false);
   const [selectedSupportGroup, setSelectedSupportGroup] = useState<string>("All");
+  // Day 4 micro-session & AnimalBuddy companion state
+  const { animal: buddyAnimal, swap: swapBuddy, canSwap: canSwapBuddy } =
+    useAnimalBuddy(studentNickname);
+  const [setIndex, setSetIndex] = useState<number>(0);
+  const [slotIndex, setSlotIndex] = useState<number>(0);
+  const [stampedSlots, setStampedSlots] = useState<boolean[]>([]);
+  const [setCompleted, setSetCompleted] = useState<boolean>(false);
+  const [showConfetti, setShowConfetti] = useState<boolean>(false);
+  const [cheerMessage, setCheerMessage] = useState<string>("");
+  const [buddyReaction, setBuddyReaction] = useState<"idle" | "happy" | "retry">("idle");
+  const [isCardAudioPlaying, setIsCardAudioPlaying] = useState<boolean>(false);
+  const [buddyBubble, setBuddyBubble] = useState<string | null>(null);
+  const [buddyBubbleKey, setBuddyBubbleKey] = useState<number>(0);
+  const lastPraiseRef = useRef<string | null>(null);
+  const lastRetryRef = useRef<string | null>(null);
+  const lastCheerRef = useRef<string | null>(null);
+  const reactionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const confettiTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const ui = useMemo(() => getGradeUiCopy(grade), [grade]);
+  const urlReadyRef = useRef(false);
+  const prevGradeRef = useRef<Grade>(grade);
+
+  useEffect(() => {
+    return () => {
+      if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
+      if (confettiTimerRef.current) clearTimeout(confettiTimerRef.current);
+    };
+  }, []);
+
+  // Restore sub-tab & view mode from URL on mount
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const sub = params.get("sub");
+    const v = params.get("view");
+    if (sub === "textbook" || sub === "support") setVocabTab(sub);
+    if (v === "grid") setViewMode("grid");
+    else if (v === "flashcard" || v === "session") setViewMode("flashcard");
+    urlReadyRef.current = true;
+  }, []);
+
+  // Persist sub-tab & view mode to URL query params via replaceState
+  useEffect(() => {
+    if (!urlReadyRef.current || typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("tab") !== "vocab") return;
+    url.searchParams.set("sub", vocabTab);
+    if (vocabTab === "textbook") {
+      url.searchParams.set("view", viewMode);
+    } else {
+      url.searchParams.delete("view");
+    }
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  }, [vocabTab, viewMode]);
 
   // Synchronize grade, publisher, and saved lesson filter whenever global selection changes
   useEffect(() => {
+    if (prevGradeRef.current !== grade) {
+      prevGradeRef.current = grade;
+      setVocabTab("textbook");
+    }
     setSelectedGrade(grade);
     setSelectedCategory("All");
     setCardIndex(0);
@@ -278,13 +351,13 @@ export default function VocabularyModule({
       }
 
       setSelectedLessonNo(savedLesson);
-      setIsTopicOpen(effectivePub === "all");
+      setIsTopicOpen(false);
     } else {
       if (selectedPublisherProp === undefined) {
         setInternalPublisher("all");
       }
       setSelectedLessonNo("all");
-      setIsTopicOpen(true);
+      setIsTopicOpen(false);
     }
   }, [grade, selectedPublisherProp]);
 
@@ -299,7 +372,7 @@ export default function VocabularyModule({
     setShowMissingWords(false);
     setCardIndex(0);
     setGlobalFlipped(false);
-    setIsTopicOpen(pub === "all");
+    setIsTopicOpen(false);
     if (
       selectedGrade === 3 ||
       selectedGrade === 4 ||
@@ -503,6 +576,177 @@ export default function VocabularyModule({
     return list;
   }, [gradeFilteredWords, selectedCategory, searchQuery]);
 
+  const microSets = useMemo(
+    () => chunkIntoMicroSets(finalFilteredWords, 4),
+    [finalFilteredWords]
+  );
+  const safeSetIndex =
+    microSets.length > 0 ? Math.min(setIndex, microSets.length - 1) : 0;
+  const currentSet = useMemo(
+    () => microSets[safeSetIndex] ?? [],
+    [microSets, safeSetIndex]
+  );
+  const safeSlotIndex =
+    currentSet.length > 0 ? Math.min(slotIndex, currentSet.length - 1) : 0;
+  const activeSessionCard = currentSet[safeSlotIndex] ?? null;
+
+  // Reset micro-session position when active word list changes
+  const filterResetKey = `${selectedGrade}|${selectedPublisher}|${selectedLessonNo}|${selectedCategory}|${searchQuery.trim()}|${vocabTab}`;
+  const prevFilterKeyRef = useRef(filterResetKey);
+  useEffect(() => {
+    if (prevFilterKeyRef.current !== filterResetKey) {
+      prevFilterKeyRef.current = filterResetKey;
+      setSetIndex(0);
+      setSlotIndex(0);
+      setSetCompleted(false);
+      setShowConfetti(false);
+      setIsCardAudioPlaying(false);
+      if (confettiTimerRef.current) clearTimeout(confettiTimerRef.current);
+    }
+  }, [filterResetKey]);
+
+  // Keep stampedSlots aligned to the current set size
+  const setSize = currentSet.length;
+  const setIdentityKey = `${filterResetKey}|set:${safeSetIndex}|len:${setSize}`;
+  useEffect(() => {
+    setStampedSlots(Array(setSize).fill(false));
+    setSetCompleted(false);
+    setShowConfetti(false);
+    setIsCardAudioPlaying(false);
+    if (confettiTimerRef.current) clearTimeout(confettiTimerRef.current);
+  }, [setIdentityKey, setSize]);
+
+  const normalizedStampedSlots =
+    stampedSlots.length === setSize ? stampedSlots : Array(setSize).fill(false);
+
+  const triggerBuddyReaction = (
+    kind: "happy" | "retry",
+    customBubble?: string
+  ) => {
+    if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
+    setBuddyReaction(kind);
+    const phrase =
+      customBubble ??
+      (kind === "happy"
+        ? pickNonRepeating(MICRO_PRAISE_POOL, lastPraiseRef.current)
+        : pickNonRepeating(MICRO_RETRY_POOL, lastRetryRef.current));
+    if (kind === "happy") lastPraiseRef.current = phrase;
+    else lastRetryRef.current = phrase;
+    setBuddyBubble(phrase);
+    setBuddyBubbleKey((k) => k + 1);
+    reactionTimerRef.current = setTimeout(
+      () => setBuddyReaction("idle"),
+      kind === "happy" ? 950 : 1100
+    );
+  };
+
+  const stampSlot = (idx: number): boolean => {
+    let newlyStamped = false;
+    setStampedSlots((prev) => {
+      const next =
+        prev.length === setSize ? [...prev] : Array(setSize).fill(false);
+      if (!next[idx]) {
+        next[idx] = true;
+        newlyStamped = true;
+      }
+      return next;
+    });
+    return newlyStamped;
+  };
+
+  const startSetCelebration = (completedSetNumber: number) => {
+    setStampedSlots(Array(setSize).fill(true));
+    const cheer = pickSetCheer(completedSetNumber, lastCheerRef.current);
+    lastCheerRef.current = cheer;
+    setCheerMessage(cheer);
+    setSetCompleted(true);
+    setShowConfetti(true);
+    setIsCardAudioPlaying(false);
+    playChime("ding");
+    if (confettiTimerRef.current) clearTimeout(confettiTimerRef.current);
+    confettiTimerRef.current = setTimeout(() => {
+      setShowConfetti(false);
+    }, 2000);
+  };
+
+  const handleSessionCardFlip = (flipped: boolean) => {
+    if (!flipped || setCompleted) return;
+    if (!normalizedStampedSlots[safeSlotIndex]) {
+      stampSlot(safeSlotIndex);
+      playChime("ding");
+      triggerBuddyReaction("happy");
+    }
+  };
+
+  const handleSessionRetry = () => {
+    playChime("boop");
+    setStampedSlots((prev) => {
+      const next =
+        prev.length === setSize ? [...prev] : Array(setSize).fill(false);
+      next[safeSlotIndex] = false;
+      return next;
+    });
+    triggerBuddyReaction("retry");
+  };
+
+  const handleSessionPrev = () => {
+    playChime("pop");
+    setIsCardAudioPlaying(false);
+    if (safeSlotIndex > 0) {
+      setSlotIndex(safeSlotIndex - 1);
+      setCardIndex((i) => Math.max(0, i - 1));
+    } else if (safeSetIndex > 0) {
+      const prevSet = microSets[safeSetIndex - 1] ?? [];
+      setSetIndex(safeSetIndex - 1);
+      setSlotIndex(Math.max(0, prevSet.length - 1));
+    }
+  };
+
+  const handleSessionNext = () => {
+    setIsCardAudioPlaying(false);
+    if (!normalizedStampedSlots[safeSlotIndex]) {
+      stampSlot(safeSlotIndex);
+    }
+    if (safeSlotIndex < setSize - 1) {
+      playChime("ding");
+      triggerBuddyReaction("happy");
+      setSlotIndex(safeSlotIndex + 1);
+      setCardIndex((i) => Math.min(finalFilteredWords.length - 1, i + 1));
+    } else {
+      startSetCelebration(safeSetIndex + 1);
+    }
+  };
+
+  const handleNextSet = () => {
+    playChime("pop");
+    if (confettiTimerRef.current) clearTimeout(confettiTimerRef.current);
+    setShowConfetti(false);
+    setSetCompleted(false);
+    setSlotIndex(0);
+    if (safeSetIndex + 1 < microSets.length) {
+      setSetIndex(safeSetIndex + 1);
+    } else {
+      setSetIndex(0);
+      setStampedSlots(Array((microSets[0] ?? []).length).fill(false));
+    }
+  };
+
+  const handleReplaySet = () => {
+    playChime("pop");
+    if (confettiTimerRef.current) clearTimeout(confettiTimerRef.current);
+    setShowConfetti(false);
+    setSetCompleted(false);
+    setSlotIndex(0);
+    setStampedSlots(Array(setSize).fill(false));
+  };
+
+  const effectiveBuddyMood: BuddyMood =
+    setCompleted && showConfetti
+      ? "celebrate"
+      : isCardAudioPlaying
+      ? "listening"
+      : buddyReaction;
+
   const currentCard = finalFilteredWords[cardIndex] ?? null;
 
   const handleGradeChange = (newGrade: Grade | "all") => {
@@ -628,695 +872,686 @@ export default function VocabularyModule({
       .map((g) => ({ key: g.key, emoji: g.emoji, words: map.get(g.key)! }));
   }, [filteredSupportWords, selectedSupportGroup, supportGroupList]);
 
+  const isDistractionFreeSession =
+    vocabTab === "textbook" &&
+    viewMode === "flashcard" &&
+    finalFilteredWords.length > 0;
+
+  const sessionContextLabel = useMemo(() => {
+    const gradeLabel = selectedGrade === "all" ? "전체 학년" : `${selectedGrade}학년`;
+    const pubLabel =
+      selectedPublisher !== "all" && isTextbookGrade
+        ? formatPublisherLabel(selectedGrade as Grade, selectedPublisher)
+        : "전체 교과서";
+    const lessonPart = activeSingleLesson
+      ? activeSingleLesson.lesson === 0
+        ? ` · ${activeSingleLesson.title}`
+        : ` · L${activeSingleLesson.lesson}`
+      : "";
+    const catPart =
+      selectedCategory !== "All" ? ` · ${activeCategoryDisplay.label}` : "";
+    return `${gradeLabel} · ${pubLabel}${lessonPart}${catPart} (${finalFilteredWords.length}단어)`;
+  }, [
+    selectedGrade,
+    selectedPublisher,
+    isTextbookGrade,
+    activeSingleLesson,
+    selectedCategory,
+    activeCategoryDisplay.label,
+    finalFilteredWords.length,
+  ]);
+
   return (
-    <div className="space-y-3.5 animate-bounce-in">
+    <div
+      className={`${
+        isDistractionFreeSession ? "space-y-2.5" : "space-y-4"
+      } animate-bounce-in`}
+    >
       {/* ───────────────────────────────────────────────────────────── */}
-      {/* ── Compact Sub-Page Header: 초등 필수 영단어                ── */}
+      {/* TIER 1: Compact Header + Top-Level Mode Tabs (hidden in 세트 학습) */}
       {/* ───────────────────────────────────────────────────────────── */}
-      <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-amber-100/90 via-orange-100/75 to-rose-100/65 border border-amber-200/90 px-4 py-3 sm:px-5 sm:py-3.5 shadow-xs">
-        <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+      {!isDistractionFreeSession && (
+        <div className="rounded-2xl bg-gradient-to-r from-amber-100/90 via-orange-100/75 to-rose-100/65 border border-amber-200/90 px-4 py-3 sm:px-5 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-white/90 border border-amber-200 flex items-center justify-center text-xl shadow-2xs shrink-0">
               🎒
             </div>
-            <div>
-              <h1 className="text-xl sm:text-2xl font-normal text-amber-950 tracking-tight leading-tight">
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-normal text-amber-950 tracking-tight leading-snug break-keep">
                 {ui.vocabPage.headerTitle(selectedGrade)}
               </h1>
-              <p className="text-xs sm:text-sm text-amber-900/75">
-                {ui.vocabPage.headerSub}
-              </p>
             </div>
           </div>
 
-          {/* Shortcut to My Word Collections */}
-          <button
-            onClick={() => setView("myset")}
-            className="h-9 sm:h-10 bg-white/95 hover:bg-white text-amber-950 border border-amber-300 text-xs sm:text-sm px-3.5 rounded-xl transition-all shadow-2xs flex items-center gap-1.5 cursor-pointer self-start sm:self-center shrink-0"
-          >
-            <Star size={15} className="text-amber-500 fill-amber-400" />
-            <span>
-              {ui.vocabPage.myWordbookBtn(collections ? collections.length : 1, starredIds.size)}
-            </span>
-            <ChevronRight size={14} className="text-amber-600" />
-          </button>
-        </div>
-      </div>
-
-      {/* ───────────────────────────────────────────────────────────── */}
-      {/* ── Collapsible Search & Topic Category Filter Card         ── */}
-      {/* ───────────────────────────────────────────────────────────── */}
-      <div
-        className={`bg-white rounded-2xl border border-amber-100/90 shadow-sm transition-all ${
-          isFilterOpen ? "p-3.5 sm:p-4" : "px-4 py-2.5 sm:px-5"
-        }`}
-      >
-        <button
-          type="button"
-          onClick={() => setIsFilterOpen((open) => !open)}
-          aria-expanded={isFilterOpen}
-          className="w-full flex flex-wrap items-center justify-between gap-2 text-left cursor-pointer group"
-        >
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <span className="inline-flex items-center gap-1.5 text-sm sm:text-base text-amber-950 font-medium">
-              <Filter size={16} className="text-amber-600 shrink-0" />
-              <span>
-                {tGrade(
-                  grade,
-                  "검색 & 주제 필터",
-                  "Search & Topics · 검색 & 주제",
-                  "Search & Topic Filters"
-                )}
-              </span>
-            </span>
-
-            {activePublisherObj && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-xs text-sky-900 font-bold">
-                <span>📘 {activePublisherObj.shortKo}</span>
-                {activeSingleLesson && (
-                  <span>
-                    {activeSingleLesson.lesson === 0
-                      ? "Hello ABC"
-                      : `L${activeSingleLesson.lesson}`}
-                  </span>
-                )}
-              </span>
-            )}
-
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-amber-50 border border-amber-200/80 text-xs text-amber-950">
-              <span>{activeCategoryDisplay.emoji}</span>
-              <span className="truncate max-w-[160px] sm:max-w-none">
-                {activeCategoryDisplay.label}
-              </span>
-              <span className="px-1.5 py-0.2 rounded-md bg-amber-200/70 text-amber-950 text-[11px]">
-                {activeCategoryDisplay.count}
-              </span>
-            </span>
-
-            {searchQuery.trim() && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-xs text-slate-700">
-                <Search size={11} className="text-slate-500" />
-                <span className="truncate max-w-[140px]">
-                  &ldquo;{searchQuery.trim()}&rdquo;
-                </span>
-              </span>
-            )}
-          </div>
-
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 group-hover:bg-amber-100 border border-amber-200 text-xs text-amber-900 shrink-0 transition-colors">
-            <span>
-              {tGrade(
-                grade,
-                isFilterOpen ? "접기" : "펼치기",
-                isFilterOpen ? "Hide · 접기" : "Show · 펼치기",
-                isFilterOpen ? "Hide" : "Show"
-              )}
-            </span>
-            {isFilterOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-          </span>
-        </button>
-
-        {isFilterOpen && (
-          <div className="pt-3 mt-2.5 border-t border-amber-100/80 space-y-3">
-            {/* Real-time Search Input Bar */}
-            <div className="relative">
-              <Search
-                size={17}
-                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-amber-500"
-              />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {/* Top-level segmented mode switch: Textbook Key Words vs Support Words */}
+            <div className="inline-flex items-center p-1 rounded-xl bg-white/85 border border-amber-200/90 shadow-2xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setVocabTab("textbook");
                   setCardIndex(0);
                 }}
-                placeholder={ui.vocabPage.searchPlaceholder}
-                className="w-full pl-10 pr-9 py-2.5 rounded-xl bg-amber-50/50 border border-amber-200 text-sm sm:text-base text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-400 focus:bg-white transition-all"
-              />
-              {searchQuery && (
-                <button
-                  onClick={() => setSearchQuery("")}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1"
-                  title="검색어 지우기"
-                >
-                  <X size={16} />
-                </button>
-              )}
+                className={`h-9 px-3.5 rounded-lg text-xs sm:text-sm whitespace-nowrap cursor-pointer transition-all ${
+                  vocabTab === "textbook"
+                    ? "bg-amber-500 text-white shadow-2xs"
+                    : "text-amber-950 hover:bg-amber-50"
+                }`}
+              >
+                교과서 단어 ({gradeFilteredWords.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setVocabTab("support");
+                  setCardIndex(0);
+                }}
+                className={`h-9 px-3.5 rounded-lg text-xs sm:text-sm whitespace-nowrap cursor-pointer transition-all ${
+                  vocabTab === "support"
+                    ? "bg-teal-600 text-white shadow-2xs"
+                    : "text-teal-900 hover:bg-teal-50"
+                }`}
+              >
+                문장 필수 단어 ({baseSupportWords.length})
+              </button>
             </div>
 
-            {/* Compact Textbook Summary & Weekly Lesson Chips (Grades 3, 4 & 5) */}
-            {isTextbookGrade && (
-              <div className="space-y-2 rounded-xl border border-sky-200/80 bg-sky-50/40 px-3 py-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-bold text-slate-800">
-                    <BookOpen size={15} className="text-sky-600 shrink-0" />
-                    <span>{selectedGrade}학년 교과서</span>
-                    <span
-                      className={`px-2.5 py-0.5 rounded-lg border text-xs font-bold ${
-                        activePublisherObj
-                          ? activePublisherObj.activeClass
-                          : "bg-white text-slate-700 border-slate-200"
-                      }`}
-                    >
-                      {formatPublisherLabel(
-                        selectedGrade as Grade,
-                        selectedPublisher
-                      )}
-                    </span>
-                    {selectedPublisher === "all" && (
-                      <span className="text-[11px] font-normal text-slate-500">
-                        전체 {activePublishers.length}종 통합 단어 보기
-                      </span>
-                    )}
-                  </div>
+            {/* Shortcut to My Word Collections */}
+            <button
+              onClick={() => setView("myset")}
+              className="h-10 bg-white/95 hover:bg-white text-amber-950 border border-amber-300 text-xs sm:text-sm px-3.5 rounded-xl transition-all shadow-2xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Star size={14} className="text-amber-500 fill-amber-400" />
+              <span>
+                {ui.vocabPage.myWordbookBtn(collections ? collections.length : 1, starredIds.size)}
+              </span>
+              <ChevronRight size={14} className="text-amber-600" />
+            </button>
+          </div>
+        </div>
+      )}
 
-                  <div className="flex items-center gap-1.5">
-                    {selectedPublisher !== "all" && (
-                      <button
-                        type="button"
-                        onClick={() => handlePublisherChange("all")}
-                        className="text-[11px] font-bold text-slate-600 px-2.5 py-1 rounded-lg bg-white border border-slate-200 cursor-pointer hover:bg-slate-100 transition-colors"
-                      >
-                        전체 보기
-                      </button>
-                    )}
-                    {onOpenTextbookPicker && (
-                      <button
-                        type="button"
-                        onClick={onOpenTextbookPicker}
-                        className="inline-flex items-center gap-1 text-[11px] font-bold text-sky-800 px-2.5 py-1 rounded-lg bg-white border border-sky-200 cursor-pointer hover:bg-sky-100/70 transition-colors"
-                      >
-                        <span>교과서 변경</span>
-                        <ChevronDown size={13} />
-                      </button>
-                    )}
-                  </div>
+      {/* ───────────────────────────────────────────────────────────── */}
+      {/* TIER 2: Unified Flat Filter & View Toolbar Strip              */}
+      {/* ───────────────────────────────────────────────────────────── */}
+      {vocabTab === "textbook" ? (
+        <>
+          {!isDistractionFreeSession && (
+            <div className="bg-white rounded-2xl border border-amber-200/80 shadow-xs p-3 sm:p-3.5 space-y-2.5">
+            {/* Row A: Search + Topic toggle + Flip All + Grid/Focus */}
+            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2.5">
+              <div className="relative w-full md:max-w-sm">
+                <Search
+                  size={16}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-amber-500"
+                />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setCardIndex(0);
+                  }}
+                  placeholder={ui.vocabPage.searchPlaceholder}
+                  className="w-full h-10 pl-9 pr-8 rounded-xl bg-amber-50/50 border border-amber-200 text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-400 focus:bg-white transition-all"
+                />
+                {searchQuery && (
+                  <button
+                    onClick={() => setSearchQuery("")}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
+                    title="검색어 지우기"
+                  >
+                    <X size={15} />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                {/* Compact Topic Filter Toggle (starts collapsed) */}
+                <button
+                  type="button"
+                  onClick={() => setIsTopicOpen((open) => !open)}
+                  aria-expanded={isTopicOpen}
+                  className={`h-10 inline-flex items-center gap-1.5 px-3 rounded-xl text-xs sm:text-sm border cursor-pointer transition-colors whitespace-nowrap ${
+                    isTopicOpen || selectedCategory !== "All"
+                      ? "bg-amber-100 text-amber-950 border-amber-300"
+                      : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-amber-50"
+                  }`}
+                >
+                  <Filter size={14} className="text-amber-600" />
+                  <span>
+                    {selectedCategory === "All"
+                      ? `주제 (${visibleTopicCount})`
+                      : `${activeCategoryDisplay.emoji} ${activeCategoryDisplay.label}`}
+                  </span>
+                  {isTopicOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                </button>
+
+                {/* Global Deck Flip Button */}
+                <button
+                  onClick={() => setGlobalFlipped((prev) => !prev)}
+                  className={`h-10 flex items-center gap-1.5 px-3 rounded-xl text-xs sm:text-sm transition-all border cursor-pointer whitespace-nowrap ${
+                    globalFlipped
+                      ? "bg-amber-500 text-white border-amber-600"
+                      : "bg-amber-50/70 text-amber-950 border-amber-200 hover:bg-amber-100/80"
+                  }`}
+                  title="현재 목록의 모든 카드를 3D로 일괄 뒤집습니다"
+                >
+                  <RotateCw
+                    size={14}
+                    className={globalFlipped ? "rotate-180 transition-transform" : ""}
+                  />
+                  <span>{globalFlipped ? ui.vocabPage.flipFrontBtn : ui.vocabPage.flipAllBtn}</span>
+                </button>
+
+                {/* Listen-first mask toggle */}
+                <ListenFirstToggle />
+
+                {/* Micro-Session vs Full Grid Toggle */}
+                <div className="inline-flex items-center p-0.5 rounded-xl bg-amber-50/90 border border-amber-200">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode("grid")}
+                    className={`h-8 flex items-center gap-1 px-2.5 rounded-lg text-xs sm:text-sm transition-all cursor-pointer whitespace-nowrap ${
+                      viewMode === "grid"
+                        ? "bg-white text-amber-950 border border-amber-200 shadow-2xs font-bold"
+                        : "text-slate-600 hover:text-amber-950"
+                    }`}
+                  >
+                    <LayoutGrid size={13} />
+                    <span>전체 보기</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode("flashcard")}
+                    className={`h-8 flex items-center gap-1 px-3 rounded-lg text-xs sm:text-sm font-bold transition-all cursor-pointer whitespace-nowrap ${
+                      viewMode === "flashcard"
+                        ? "bg-amber-500 text-white shadow-2xs"
+                        : "bg-amber-500 hover:bg-amber-600 text-white shadow-2xs"
+                    }`}
+                  >
+                    <Layers size={13} />
+                    <span>세트 학습</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Row B: Flat Textbook Lesson Strip (when a grade 3–6 textbook is active) */}
+            {isTextbookGrade && (
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-amber-100/80">
+                <div className="inline-flex items-center gap-1.5 shrink-0">
+                  <BookOpen size={14} className="text-sky-600 shrink-0" />
+                  <span
+                    className={`px-2.5 py-1 rounded-lg border text-xs whitespace-nowrap ${
+                      activePublisherObj
+                        ? activePublisherObj.activeClass
+                        : "bg-slate-50 text-slate-700 border-slate-200"
+                    }`}
+                  >
+                    {formatPublisherLabel(selectedGrade as Grade, selectedPublisher)}
+                  </span>
                 </div>
 
-                {selectedPublisher !== "all" && (
-                  <div className="space-y-2 pt-0.5">
-                    <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap no-scrollbar pb-0.5">
-                      <button
-                        type="button"
-                        onClick={() => handleLessonChange("all")}
-                        className={`px-2.5 py-1 rounded-lg border text-xs font-bold cursor-pointer shrink-0 transition-colors ${
-                          selectedLessonNo === "all"
-                            ? "bg-sky-600 text-white border-sky-700"
-                            : "bg-white text-slate-700 border-slate-200 hover:bg-sky-50"
-                        }`}
-                      >
-                        전체 단원
-                      </button>
-                      {publisherLessons.map((l) => {
-                        const chipLabel = l.lesson === 0 ? "Hello ABC" : `L${l.lesson}`;
-                        const chipTitle =
-                          l.lesson === 0 ? l.title : `L${l.lesson} · ${l.title}`;
-                        return (
-                          <button
-                            key={l.lesson}
-                            type="button"
-                            title={chipTitle}
-                            onClick={() => handleLessonChange(l.lesson)}
-                            className={`px-2.5 py-1 rounded-lg border text-xs font-bold cursor-pointer shrink-0 transition-colors ${
-                              selectedLessonNo === l.lesson
-                                ? "bg-sky-600 text-white border-sky-700"
-                                : "bg-white text-slate-700 border-slate-200 hover:bg-sky-50"
-                            }`}
+                {selectedPublisher !== "all" ? (
+                  <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap no-scrollbar flex-1 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => handleLessonChange("all")}
+                      className={`px-2.5 py-1 rounded-lg border text-xs cursor-pointer shrink-0 transition-colors ${
+                        selectedLessonNo === "all"
+                          ? "bg-sky-600 text-white border-sky-700"
+                          : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-sky-50"
+                      }`}
+                    >
+                      전체
+                    </button>
+                    {publisherLessons.map((l) => {
+                      const chipLabel = l.lesson === 0 ? "Hello ABC" : `L${l.lesson}`;
+                      const chipTitle =
+                        l.lesson === 0 ? l.title : `L${l.lesson} · ${l.title}`;
+                      return (
+                        <button
+                          key={l.lesson}
+                          type="button"
+                          title={chipTitle}
+                          onClick={() => handleLessonChange(l.lesson)}
+                          className={`px-2.5 py-1 rounded-lg border text-xs cursor-pointer shrink-0 transition-colors ${
+                            selectedLessonNo === l.lesson
+                              ? "bg-sky-600 text-white border-sky-700 font-bold"
+                              : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-sky-50 font-semibold"
+                          }`}
+                        >
+                          {chipLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <span className="text-xs text-slate-500 flex-1">
+                    전체 {activePublishers.length}종 통합 · {finalFilteredWords.length}단어
+                  </span>
+                )}
+
+                <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+                  {selectedPublisher !== "all" && (
+                    <span className="text-xs text-slate-500 whitespace-nowrap">
+                      {finalFilteredWords.length}단어
+                    </span>
+                  )}
+                  {textbookMissingWords.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowMissingWords((open) => !open)}
+                      aria-expanded={showMissingWords}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 border border-sky-200 text-xs text-sky-900 cursor-pointer whitespace-nowrap"
+                    >
+                      <Volume2 size={12} className="text-sky-600" />
+                      <span>추가 단어 ({textbookMissingWords.length})</span>
+                      {showMissingWords ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                    </button>
+                  )}
+                  {onOpenTextbookPicker && (
+                    <button
+                      type="button"
+                      onClick={onOpenTextbookPicker}
+                      className="inline-flex items-center gap-1 text-xs text-sky-800 px-2.5 py-1 rounded-lg bg-white border border-sky-200 cursor-pointer hover:bg-sky-50 whitespace-nowrap"
+                    >
+                      <span>교과서 변경</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Collapsible Extra Key Words Chip Drawer */}
+                {textbookMissingWords.length > 0 && showMissingWords && (
+                  <div className="w-full flex flex-wrap gap-1.5 pt-2 border-t border-sky-100">
+                    {textbookMissingWords.map((mw) => {
+                      const g6Meta =
+                        selectedGrade === 6
+                          ? GRADE6_SUPPORT_WORD_META[mw.toLowerCase()]
+                          : undefined;
+                      return (
+                        <button
+                          key={mw}
+                          type="button"
+                          title={g6Meta ? `${mw} — ${g6Meta.korean}` : mw}
+                          onClick={() => {
+                            setActiveMissingWord(mw);
+                            speakText(mw, {
+                              rate: 0.85,
+                              onEnd: () => setActiveMissingWord(null),
+                              onError: () => setActiveMissingWord(null),
+                            });
+                          }}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer transition-all ${
+                            activeMissingWord === mw
+                              ? "bg-sky-600 text-white border-sky-700"
+                              : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-sky-50 hover:border-sky-300"
+                          }`}
+                        >
+                          <Volume2
+                            size={12}
+                            className={activeMissingWord === mw ? "text-white" : "text-sky-600"}
+                          />
+                          <span
+                            className="font-english"
+                            style={{ fontFamily: "'Fredoka', sans-serif" }}
                           >
-                            {chipLabel}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {(selectedSingleG4Lesson ||
-                      selectedSingleG5Lesson ||
-                      selectedSingleG6Lesson) && (
-                      <div className="flex flex-wrap items-center gap-2 rounded-lg bg-white/90 border border-sky-200/80 px-2.5 py-1.5 text-xs text-slate-700">
-                        <span className="font-bold text-indigo-700">
-                          📐 Grammar:
-                        </span>
-                        <span>
-                          {
-                            (
-                              selectedSingleG6Lesson ??
-                              selectedSingleG5Lesson ??
-                              selectedSingleG4Lesson
-                            )!.grammar
-                          }
-                        </span>
-                        {(
-                          selectedSingleG6Lesson ??
-                          selectedSingleG5Lesson ??
-                          selectedSingleG4Lesson
-                        )!.phonics && (
-                          <span className="ml-auto inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-900 font-semibold text-[11px]">
-                            🔤 Phonics:{" "}
-                            {
-                              (
-                                selectedSingleG6Lesson ??
-                                selectedSingleG5Lesson ??
-                                selectedSingleG4Lesson
-                              )!.phonics
-                            }
+                            {mw}
                           </span>
-                        )}
-                        {selectedSingleG5Lesson?.specialNote && (
-                          <span className="w-full text-[11px] text-teal-800 bg-teal-50/80 border border-teal-200/70 rounded-md px-2 py-0.5">
-                            🌏 {selectedSingleG5Lesson.specialNote}
-                          </span>
-                        )}
-                      </div>
-                    )}
-
-                    <div className="space-y-1.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-                        <div>
-                          {activeSingleLesson && (
-                            <span className="font-bold text-sky-900 mr-1.5">
-                              {activeSingleLesson.lesson === 0
-                                ? activeSingleLesson.title
-                                : `L${activeSingleLesson.lesson}. ${activeSingleLesson.title}`}{" "}
-                              ·
+                          {g6Meta && (
+                            <span
+                              className={`text-[11px] font-normal ${
+                                activeMissingWord === mw ? "text-sky-100" : "text-slate-500"
+                              }`}
+                            >
+                              {g6Meta.korean}
                             </span>
                           )}
-                          <span>
-                            Key Words {textbookWordSet?.size ?? 0}개 중{" "}
-                            <strong className="text-slate-800">{gradeFilteredWords.length}개</strong> 단어 카드
-                          </span>
-                        </div>
-                        {textbookMissingWords.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setShowMissingWords((open) => !open)}
-                            aria-expanded={showMissingWords}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-sky-50 border border-sky-200 text-xs font-semibold text-sky-800 cursor-pointer transition-colors"
-                          >
-                            <Volume2 size={12} className="text-sky-600" />
-                            <span>
-                              추가 핵심 단어 듣기 ({textbookMissingWords.length}개)
-                            </span>
-                            {showMissingWords ? (
-                              <ChevronUp size={13} />
-                            ) : (
-                              <ChevronDown size={13} />
-                            )}
-                          </button>
-                        )}
-                      </div>
-
-                      {textbookMissingWords.length > 0 && showMissingWords && (
-                        <div className="flex flex-wrap gap-1.5 pt-1.5 border-t border-sky-200/60">
-                          {textbookMissingWords.map((mw) => {
-                            const g6Meta =
-                              selectedGrade === 6
-                                ? GRADE6_SUPPORT_WORD_META[mw.toLowerCase()]
-                                : undefined;
-                            return (
-                              <button
-                                key={mw}
-                                type="button"
-                                title={g6Meta ? `${mw} — ${g6Meta.korean}` : mw}
-                                onClick={() => {
-                                  setActiveMissingWord(mw);
-                                  speakText(mw, {
-                                    rate: 0.85,
-                                    onEnd: () => setActiveMissingWord(null),
-                                    onError: () => setActiveMissingWord(null),
-                                  });
-                                }}
-                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-semibold cursor-pointer transition-all ${
-                                  activeMissingWord === mw
-                                    ? "bg-sky-600 text-white border-sky-700"
-                                    : "bg-white text-slate-700 border-slate-200 hover:bg-sky-50 hover:border-sky-300"
-                                }`}
-                              >
-                                <Volume2
-                                  size={12}
-                                  className={
-                                    activeMissingWord === mw
-                                      ? "text-white"
-                                      : "text-sky-600"
-                                  }
-                                />
-                                <span
-                                  className="font-english"
-                                  style={{ fontFamily: "'Fredoka', sans-serif" }}
-                                >
-                                  {mw}
-                                </span>
-                                {g6Meta && (
-                                  <span
-                                    className={`text-[11px] font-normal ${
-                                      activeMissingWord === mw
-                                        ? "text-sky-100"
-                                        : "text-slate-500"
-                                    }`}
-                                  >
-                                    {g6Meta.korean}
-                                  </span>
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
               </div>
             )}
 
-            {/* Collapsible Topic Category Filter Grid (Scoped to active Grade / Textbook) */}
-            <div className="space-y-2">
-              <button
-                type="button"
-                onClick={() => setIsTopicOpen((open) => !open)}
-                aria-expanded={isTopicOpen}
-                className="w-full flex items-center justify-between gap-2 text-left cursor-pointer group py-0.5"
-              >
-                <span className="flex flex-wrap items-center gap-2 text-xs sm:text-sm text-amber-950 font-medium">
-                  <Filter size={15} className="text-amber-600 shrink-0" />
-                  <span>{ui.vocabPage.categoryHeading}</span>
-                  {activePublisherObj ? (
-                    <span className="text-[11px] font-normal text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-md">
-                      현재 교과서 · {visibleTopicCount}개 주제
-                    </span>
-                  ) : (
-                    <span className="text-[11px] font-normal text-amber-800/80 bg-amber-50 border border-amber-200/70 px-2 py-0.5 rounded-md">
-                      {visibleTopicCount}개 주제
-                    </span>
-                  )}
-                </span>
-                <span className="inline-flex items-center gap-1 text-xs text-amber-800 group-hover:text-amber-950 shrink-0">
-                  <span>{isTopicOpen ? "접기" : "펼치기"}</span>
-                  {isTopicOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                </span>
-              </button>
+            {/* Collapsible Topic Category Grid (Scoped to active Grade / Textbook) */}
+            {isTopicOpen && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2 pt-2 border-t border-amber-100/80">
+                {categoryList.map((cat, idx) => {
+                  const meta = getCategoryMeta(cat);
+                  const count = meta.count;
+                  const isSelected = selectedCategory === cat;
+                  const labelKo = meta.label;
+                  const theme =
+                    cat === "All"
+                      ? CATEGORY_PASTEL_THEMES.All
+                      : {
+                          ...CATEGORY_PALETTE[(idx - 1) % CATEGORY_PALETTE.length],
+                          icon: meta.emoji,
+                        };
 
-              {isTopicOpen && (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2">
-                  {categoryList.map((cat, idx) => {
-                    const meta = getCategoryMeta(cat);
-                    const count = meta.count;
-                    const isSelected = selectedCategory === cat;
-                    const labelKo = meta.label;
-                    const theme =
-                      cat === "All"
-                        ? CATEGORY_PASTEL_THEMES.All
-                        : {
-                            ...CATEGORY_PALETTE[(idx - 1) % CATEGORY_PALETTE.length],
-                            icon: meta.emoji,
-                          };
+                  if (count === 0 && cat !== "All") return null;
 
-                    // Hide empty categories in active grade/textbook view to keep UI uncluttered
-                    if (count === 0 && cat !== "All") return null;
-
-                    return (
-                      <button
-                        key={cat}
-                        onClick={() => handleCategoryChange(cat)}
-                        className={`w-full px-3 py-2 rounded-xl text-xs sm:text-sm transition-all duration-150 border flex items-center justify-between gap-2 active:scale-98 cursor-pointer shadow-2xs hover:shadow-xs ${
-                          isSelected
-                            ? theme.active + " ring-2 ring-offset-1 ring-amber-300/80"
-                            : theme.inactive
+                  return (
+                    <button
+                      key={cat}
+                      onClick={() => handleCategoryChange(cat)}
+                      className={`w-full px-3 py-2 rounded-xl text-xs sm:text-sm transition-all duration-150 border flex items-center justify-between gap-2 active:scale-98 cursor-pointer shadow-2xs hover:shadow-xs ${
+                        isSelected
+                          ? theme.active + " ring-2 ring-offset-1 ring-amber-300/80"
+                          : theme.inactive
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-base shrink-0">{theme.icon}</span>
+                        <span className="tracking-tight truncate">{labelKo}</span>
+                      </span>
+                      <span
+                        className={`text-[11px] sm:text-xs px-2 py-0.5 rounded-md min-w-[24px] text-center shadow-2xs shrink-0 ${
+                          isSelected ? theme.countActive : theme.countInactive
                         }`}
                       >
-                        <span className="flex items-center gap-1.5 min-w-0">
-                          <span className="text-base sm:text-lg drop-shadow-2xs shrink-0">{theme.icon}</span>
-                          <span className="tracking-tight truncate">{labelKo}</span>
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+          )}
+
+          {/* Content Rendering: Grid vs Flashcard Mode */}
+          {finalFilteredWords.length === 0 ? (
+            <div className="bg-white rounded-3xl border border-amber-100 p-12 text-center space-y-3 shadow-xs">
+              <div className="text-5xl">🔍</div>
+              <h3 className="text-lg font-normal text-amber-950">
+                선택한 조건의 단어가 없습니다.
+              </h3>
+              <p className="text-sm text-slate-500">
+                출판사 필터나 주제 카테고리를 &lsquo;전체&rsquo;로 변경해 보세요!
+              </p>
+              <button
+                onClick={() => {
+                  setSearchQuery("");
+                  handlePublisherChange("all");
+                  setSelectedCategory("All");
+                }}
+                className="px-4 py-2 bg-amber-50 text-amber-900 border border-amber-200 rounded-xl text-sm hover:bg-amber-100 transition-colors cursor-pointer"
+              >
+                전체 단어 다시 보기
+              </button>
+            </div>
+          ) : viewMode === "grid" ? (
+            /* 3D Flashcard Grid - Spacious and Inviting */
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
+              {finalFilteredWords.map((word) => (
+                <VocabCard
+                  key={word.id}
+                  word={word}
+                  isStarred={starredIds.has(word.id)}
+                  onToggleStar={toggleStar}
+                  voiceGender={voiceGender}
+                  forceFlipped={globalFlipped}
+                  collections={collections}
+                  onToggleWordInCollection={onToggleWordInCollection}
+                  onCreateCollectionWithWord={onCreateCollectionWithWord}
+                />
+              ))}
+            </div>
+          ) : (
+            /* Focused 3–4 Item Micro-Session View (Above-the-fold, zero scrolling) */
+            <div className="flex flex-col items-center gap-2 py-0.5">
+              {/* Ultra-Compact Top Study Bar */}
+              <div className="w-full max-w-2xl flex items-center justify-between gap-2 bg-white/95 rounded-2xl border border-amber-200/90 px-3 py-1.5 shadow-2xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode("grid")}
+                    className="h-8 px-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-xs font-bold text-amber-950 inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <ChevronLeft size={14} />
+                    <span>전체 보기</span>
+                  </button>
+                  <span
+                    className="text-xs sm:text-sm font-bold text-slate-700 truncate"
+                    title={sessionContextLabel}
+                  >
+                    {sessionContextLabel}
+                  </span>
+                </div>
+                <div className="shrink-0">
+                  <ListenFirstToggle />
+                </div>
+              </div>
+
+              {/* Compact Progress Bar + 4-Slot Stamp Bar + AnimalBuddy Companion */}
+              <div className="w-full max-w-2xl">
+                <MicroSessionBar
+                  compact
+                  setIndex={safeSetIndex}
+                  totalSets={microSets.length}
+                  itemIndex={safeSlotIndex}
+                  itemsInSet={setSize}
+                  completedSlots={normalizedStampedSlots}
+                  buddyAnimal={buddyAnimal}
+                  buddyMood={effectiveBuddyMood}
+                  buddyBubble={buddyBubble}
+                  buddyBubbleKey={buddyBubbleKey}
+                  canSwapBuddy={canSwapBuddy}
+                  onSwapBuddy={swapBuddy}
+                  onSelectSlot={(idx) => {
+                    playChime("pop");
+                    setSetCompleted(false);
+                    setShowConfetti(false);
+                    setSlotIndex(idx);
+                  }}
+                  accent="amber"
+                />
+              </div>
+
+              {/* Flashcard OR 2-Second Micro-Set Celebration */}
+              <div className="w-full max-w-2xl">
+                {setCompleted ? (
+                  <MicroSetCelebrationCard
+                    compact
+                    setNumber={safeSetIndex + 1}
+                    totalSets={microSets.length}
+                    itemsInSet={setSize}
+                    cheerMessage={cheerMessage}
+                    showConfetti={showConfetti}
+                    buddyAnimal={buddyAnimal}
+                    hasNextSet={safeSetIndex + 1 < microSets.length}
+                    onNextSet={handleNextSet}
+                    onReplaySet={handleReplaySet}
+                    onSwitchToAllView={() => setViewMode("grid")}
+                    minHeightClass="min-h-[350px]"
+                  />
+                ) : (
+                  <div className="flex flex-col items-center gap-2">
+                    <div className="w-full">
+                      {activeSessionCard && (
+                        <VocabCard
+                          key={activeSessionCard.id}
+                          word={activeSessionCard}
+                          isStarred={starredIds.has(activeSessionCard.id)}
+                          onToggleStar={toggleStar}
+                          voiceGender={voiceGender}
+                          forceFlipped={globalFlipped}
+                          cardHeight="clamp(345px, 46vh, 370px)"
+                          focusDisplay
+                          collections={collections}
+                          onToggleWordInCollection={onToggleWordInCollection}
+                          onCreateCollectionWithWord={onCreateCollectionWithWord}
+                          onAudioStateChange={setIsCardAudioPlaying}
+                          onFlipChange={handleSessionCardFlip}
+                        />
+                      )}
+                    </div>
+
+                    {/* Chunky 3D Micro-Session Action Controls (fixed height, zero layout shift) */}
+                    <div className="w-full flex items-center justify-between gap-2.5 sm:gap-3 min-h-[46px]">
+                      <button
+                        type="button"
+                        onClick={handleSessionPrev}
+                        disabled={safeSetIndex === 0 && safeSlotIndex === 0}
+                        className="h-11 px-4 rounded-2xl bg-white hover:bg-slate-50 border-2 border-slate-200 border-b-4 active:translate-y-0.5 active:border-b-2 disabled:opacity-40 disabled:cursor-not-allowed transition-all text-slate-700 text-sm font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                        title="이전 카드"
+                      >
+                        <ChevronLeft size={18} />
+                        <span>이전</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleSessionRetry}
+                        className="h-11 px-3.5 sm:px-4 rounded-2xl bg-amber-50 hover:bg-amber-100 border-2 border-amber-200 border-b-4 border-b-amber-300 active:translate-y-0.5 active:border-b-2 transition-all text-amber-900 text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <span>다시 볼게요</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleSessionNext}
+                        className="h-11 px-5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 border-2 border-indigo-700 border-b-4 border-b-indigo-800 active:translate-y-0.5 active:border-b-2 transition-all text-white text-sm font-bold inline-flex items-center gap-1 cursor-pointer shadow-xs shrink-0"
+                        title={safeSlotIndex === setSize - 1 ? "세트 완료" : "다음 카드"}
+                      >
+                        <span>
+                          {safeSlotIndex === setSize - 1 ? "세트 완료!" : "다음"}
                         </span>
-                        <span
-                          className={`text-[11px] sm:text-xs px-2 py-0.5 rounded-md min-w-[24px] text-center shadow-2xs shrink-0 ${
-                            isSelected ? theme.countActive : theme.countInactive
-                          }`}
-                        >
-                          {count}
-                        </span>
+                        <ChevronRight size={18} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Compact Single-Row Set-Jump Pills (scroll horizontally when many sets) */}
+              {microSets.length > 1 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap no-scrollbar max-w-2xl w-full justify-start sm:justify-center py-0.5">
+                  {microSets.map((s, idx) => {
+                    const isActive = idx === safeSetIndex;
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => {
+                          playChime("pop");
+                          setSetIndex(idx);
+                          setSlotIndex(0);
+                          setSetCompleted(false);
+                          setShowConfetti(false);
+                        }}
+                        className={`px-2.5 h-7 rounded-xl border text-xs font-bold cursor-pointer transition-all whitespace-nowrap shrink-0 ${
+                          isActive
+                            ? "bg-amber-500 text-white border-amber-600 shadow-2xs"
+                            : "bg-white text-slate-600 border-slate-200 hover:bg-amber-50 hover:border-amber-300"
+                        }`}
+                      >
+                        {idx + 1}세트 ({s.length})
                       </button>
                     );
                   })}
                 </div>
               )}
             </div>
-          </div>
-        )}
-      </div>
-
-      {/* ───────────────────────────────────────────────────────────── */}
-      {/* ── Flashcard Toolbar (Right Above the Actual Flashcards)   ── */}
-      {/* ───────────────────────────────────────────────────────────── */}
-      <div className="bg-white/95 border border-amber-200/90 rounded-2xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shadow-xs">
-        <div className="flex items-center gap-2.5 flex-wrap">
-          <span className="h-9 inline-flex items-center text-amber-950 bg-amber-100/80 px-3.5 rounded-xl border border-amber-200/90 text-xs sm:text-sm">
-            {ui.vocabPage.totalWordsBadge(finalFilteredWords.length)}
-          </span>
-          <span className="text-xs sm:text-sm text-slate-500 hidden sm:inline">
-            {ui.vocabPage.starGuideText}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          {/* Global Deck Flip Button */}
-          <button
-            onClick={() => setGlobalFlipped((prev) => !prev)}
-            className={`h-9 flex items-center gap-1.5 px-3.5 rounded-xl text-xs sm:text-sm transition-all border shadow-2xs cursor-pointer ${
-              globalFlipped
-                ? "bg-amber-500 text-white border-amber-500"
-                : "bg-amber-50/70 text-amber-950 border-amber-200 hover:bg-amber-100/80"
-            }`}
-            title="현재 목록의 모든 카드를 3D로 일괄 뒤집습니다"
-          >
-            <RotateCw
-              size={14}
-              className={globalFlipped ? "rotate-180 transition-transform" : ""}
-            />
-            <span>{globalFlipped ? ui.vocabPage.flipFrontBtn : ui.vocabPage.flipAllBtn}</span>
-          </button>
-
-          {/* Grid vs Single Flashcard View Mode (Right above the flashcards) */}
-          <div className="flex items-center gap-1.5">
-            <button
-              onClick={() => setViewMode("grid")}
-              className={`h-9 flex items-center gap-1.5 px-3.5 rounded-xl text-xs sm:text-sm transition-all border cursor-pointer ${
-                viewMode === "grid"
-                  ? "bg-amber-500 text-white border-amber-600 shadow-2xs"
-                  : "bg-slate-50 text-slate-600 border-slate-200 hover:text-amber-950"
-              }`}
-            >
-              <LayoutGrid size={14} />
-              <span>{ui.vocabPage.gridBtn}</span>
-            </button>
-            <button
-              onClick={() => setViewMode("flashcard")}
-              className={`h-9 flex items-center gap-1.5 px-3.5 rounded-xl text-xs sm:text-sm transition-all border cursor-pointer ${
-                viewMode === "flashcard"
-                  ? "bg-amber-500 text-white border-amber-600 shadow-2xs"
-                  : "bg-slate-50 text-slate-600 border-slate-200 hover:text-amber-950"
-              }`}
-            >
-              <Layers size={14} />
-              <span>{ui.vocabPage.focusBtn}</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Content Rendering: Grid vs Flashcard Mode */}
-      {finalFilteredWords.length === 0 ? (
-        <div className="bg-white rounded-3xl border border-amber-100 p-12 text-center space-y-3 shadow-xs">
-          <div className="text-5xl">🔍</div>
-          <h3 className="text-lg font-black text-amber-950">
-            선택한 조건의 단어가 없습니다.
-          </h3>
-          <p className="text-xs text-slate-500">
-            출판사 필터나 주제 카테고리를 &lsquo;전체&rsquo;로 변경해 보세요!
-          </p>
-          <button
-            onClick={() => {
-              setSearchQuery("");
-              handlePublisherChange("all");
-              setSelectedCategory("All");
-            }}
-            className="px-4 py-2 bg-amber-50 text-amber-900 border border-amber-200 font-bold rounded-xl text-xs hover:bg-amber-100 transition-colors cursor-pointer"
-          >
-            전체 단어 다시 보기
-          </button>
-        </div>
-      ) : viewMode === "grid" ? (
-        /* 3D Flashcard Grid - Spacious and Inviting */
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
-          {finalFilteredWords.map((word) => (
-            <VocabCard
-              key={word.id}
-              word={word}
-              isStarred={starredIds.has(word.id)}
-              onToggleStar={toggleStar}
-              voiceGender={voiceGender}
-              forceFlipped={globalFlipped}
-              collections={collections}
-              onToggleWordInCollection={onToggleWordInCollection}
-              onCreateCollectionWithWord={onCreateCollectionWithWord}
-            />
-          ))}
-        </div>
+          )}
+        </>
       ) : (
-        /* Focused Single Flashcard View */
-        <div className="flex flex-col items-center gap-6 py-4">
-          {/* Progress bar */}
-          <div className="flex items-center gap-3 w-full max-w-md">
-            <span className="text-xs font-black text-slate-500">
-              {cardIndex + 1} / {finalFilteredWords.length}
-            </span>
-            <div className="flex-1 bg-slate-200 rounded-full h-2.5 overflow-hidden">
-              <div
-                className="bg-gradient-to-r from-indigo-500 to-blue-600 h-full rounded-full transition-all duration-300"
-                style={{
-                  width: `${((cardIndex + 1) / finalFilteredWords.length) * 100}%`,
-                }}
-              />
-            </div>
-          </div>
-
-          {/* Flashcard */}
-          <div className="w-full max-w-sm">
-            {currentCard && (
-              <VocabCard
-                word={currentCard}
-                isStarred={starredIds.has(currentCard.id)}
-                onToggleStar={toggleStar}
-                voiceGender={voiceGender}
-                forceFlipped={globalFlipped}
-                collections={collections}
-                onToggleWordInCollection={onToggleWordInCollection}
-                onCreateCollectionWithWord={onCreateCollectionWithWord}
-              />
-            )}
-          </div>
-
-          {/* Prev / Next controls */}
-          <div className="flex items-center gap-4">
-            <button
-              onClick={() => setCardIndex((i) => Math.max(0, i - 1))}
-              disabled={cardIndex === 0}
-              className="w-12 h-12 rounded-2xl bg-white border-2 border-slate-200 flex items-center justify-center hover:border-indigo-400 disabled:opacity-40 transition-all shadow-sm text-slate-600"
-              title="이전 카드"
-            >
-              <ChevronLeft size={22} />
-            </button>
-            <span className="text-xs font-bold text-slate-400 bg-white px-3 py-1 rounded-xl border border-slate-200">
-              카드를 탭하면 3D로 뒤집혀요!
-            </span>
-            <button
-              onClick={() =>
-                setCardIndex((i) => Math.min(finalFilteredWords.length - 1, i + 1))
-              }
-              disabled={cardIndex === finalFilteredWords.length - 1}
-              className="w-12 h-12 rounded-2xl bg-indigo-600 flex items-center justify-center hover:bg-indigo-700 disabled:opacity-40 transition-all text-white shadow-md shadow-indigo-300"
-              title="다음 카드"
-            >
-              <ChevronRight size={22} />
-            </button>
-          </div>
-
-          {/* Dot navigation */}
-          <div className="flex gap-1.5 flex-wrap justify-center max-w-sm">
-            {finalFilteredWords.map((_, i) => (
-              <button
-                key={i}
-                onClick={() => setCardIndex(i)}
-                className={`w-2.5 h-2.5 rounded-full transition-all ${
-                  i === cardIndex
-                    ? "bg-indigo-600 scale-125"
-                    : "bg-slate-300 hover:bg-slate-400"
-                }`}
-              />
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* ───────────────────────────────────────────────────────────── */}
-      {/* ── Collapsible "문장 필수" Support Words Section (Grades 3–6) ── */}
-      {/* ───────────────────────────────────────────────────────────── */}
-      <section className="rounded-2xl border-2 border-teal-200/80 bg-white/95 shadow-xs overflow-hidden">
-        <button
-          type="button"
-          onClick={() => setIsSupportOpen((open) => !open)}
-          aria-expanded={isSupportOpen}
-          className="w-full px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-2.5 text-left cursor-pointer hover:bg-teal-50/50 transition-colors"
-        >
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <span className="inline-flex items-center px-2.5 py-0.5 rounded-lg bg-teal-600 text-white text-xs font-bold shrink-0">
-              문장 필수
-            </span>
-            <h2 className="text-base sm:text-lg font-bold text-slate-900">
-              문장을 이해하는 필수 단어 보기
-            </h2>
-            <span className="px-2 py-0.5 rounded-md bg-teal-50 border border-teal-200 text-teal-800 text-xs font-bold">
-              {includeEarlierSupport && activeSupportGrade > 3
-                ? `3~${activeSupportGrade}학년 · ${filteredSupportWords.length}개`
-                : `${activeSupportGrade}학년 · ${filteredSupportWords.length}개`}
-            </span>
-          </div>
-
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-50 border border-teal-200 text-xs font-bold text-teal-900 shrink-0">
-            <span>{isSupportOpen ? "접기" : "펼치기"}</span>
-            {isSupportOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-          </span>
-        </button>
-
-        {isSupportOpen && (
-          <div className="px-4 sm:px-5 pb-5 pt-3 border-t border-teal-100 space-y-4 bg-teal-50/25">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <p className="text-xs sm:text-sm text-slate-600">
-                교과서 Key Words에는 없어도 문장을 읽고 이해하는 데 꼭 필요한 핵심 단어·표현이에요.
-              </p>
-
-              {activeSupportGrade > 3 && (
-                <div className="inline-flex items-center p-1 rounded-xl bg-white border border-teal-200 shrink-0 self-start sm:self-center">
+        /* ───────────────────────────────────────────────────────────── */
+        /* TOP-LEVEL TAB 2: "문장 필수 단어" Support Words (Grades 3–6)    */
+        /* ───────────────────────────────────────────────────────────── */
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl border-2 border-teal-200/80 shadow-xs p-3.5 sm:p-4 space-y-3">
+            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2.5">
+              <div className="relative w-full md:max-w-sm">
+                <Search
+                  size={16}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-teal-600"
+                />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="문장 필수 단어 또는 뜻 검색..."
+                  className="w-full h-10 pl-9 pr-8 rounded-xl bg-teal-50/40 border border-teal-200 text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-400 focus:bg-white transition-all"
+                />
+                {searchQuery && (
                   <button
-                    type="button"
-                    onClick={() => {
-                      setIncludeEarlierSupport(false);
-                      setSelectedSupportGroup("All");
-                    }}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
-                      !includeEarlierSupport
-                        ? "bg-teal-600 text-white"
-                        : "text-slate-600 hover:text-teal-900"
-                    }`}
+                    onClick={() => setSearchQuery("")}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
                   >
-                    {activeSupportGrade}학년 필수
+                    <X size={15} />
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIncludeEarlierSupport(true);
-                      setSelectedSupportGroup("All");
-                    }}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
-                      includeEarlierSupport
-                        ? "bg-teal-600 text-white"
-                        : "text-slate-600 hover:text-teal-900"
-                    }`}
-                  >
-                    이전 학년 포함 (3~{activeSupportGrade}학년)
-                  </button>
-                </div>
-              )}
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap shrink-0">
+                {activeSupportGrade > 3 && (
+                  <div className="inline-flex items-center p-0.5 rounded-xl bg-teal-50 border border-teal-200">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIncludeEarlierSupport(false);
+                        setSelectedSupportGroup("All");
+                      }}
+                      className={`h-8 px-3 rounded-lg text-xs cursor-pointer transition-colors whitespace-nowrap ${
+                        !includeEarlierSupport
+                          ? "bg-teal-600 text-white"
+                          : "text-teal-900 hover:bg-teal-100/60"
+                      }`}
+                    >
+                      {activeSupportGrade}학년 필수
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIncludeEarlierSupport(true);
+                        setSelectedSupportGroup("All");
+                      }}
+                      className={`h-8 px-3 rounded-lg text-xs cursor-pointer transition-colors whitespace-nowrap ${
+                        includeEarlierSupport
+                          ? "bg-teal-600 text-white"
+                          : "text-teal-900 hover:bg-teal-100/60"
+                      }`}
+                    >
+                      3~{activeSupportGrade}학년 포함
+                    </button>
+                  </div>
+                )}
+
+                <button
+                  onClick={() => setGlobalFlipped((prev) => !prev)}
+                  className={`h-10 flex items-center gap-1.5 px-3 rounded-xl text-xs sm:text-sm transition-all border cursor-pointer whitespace-nowrap ${
+                    globalFlipped
+                      ? "bg-teal-600 text-white border-teal-700"
+                      : "bg-white text-teal-900 border-teal-200 hover:bg-teal-50"
+                  }`}
+                >
+                  <RotateCw
+                    size={14}
+                    className={globalFlipped ? "rotate-180 transition-transform" : ""}
+                  />
+                  <span>{globalFlipped ? ui.vocabPage.flipFrontBtn : ui.vocabPage.flipAllBtn}</span>
+                </button>
+              </div>
             </div>
+
+            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed break-keep">
+              교과서 Key Words에는 없어도 문장을 읽고 이해하는 데 꼭 필요한 핵심 단어·표현이에요.
+            </p>
 
             {/* Functional Group Pills */}
             <div className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap no-scrollbar pb-0.5">
               <button
                 type="button"
                 onClick={() => setSelectedSupportGroup("All")}
-                className={`h-8 px-3 rounded-xl border text-xs font-bold cursor-pointer shrink-0 transition-colors ${
+                className={`h-9 px-3.5 rounded-xl border text-xs sm:text-sm cursor-pointer shrink-0 transition-colors ${
                   selectedSupportGroup === "All"
                     ? "bg-teal-600 text-white border-teal-700"
-                    : "bg-white text-slate-700 border-slate-200 hover:bg-teal-50"
+                    : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-teal-50"
                 }`}
               >
                 전체 ({supportGroupCounts.All ?? 0})
@@ -1330,17 +1565,17 @@ export default function VocabularyModule({
                     key={grp.key}
                     type="button"
                     onClick={() => setSelectedSupportGroup(grp.key)}
-                    className={`h-8 px-3 rounded-xl border text-xs font-bold cursor-pointer inline-flex items-center gap-1 shrink-0 transition-colors ${
+                    className={`h-9 px-3.5 rounded-xl border text-xs sm:text-sm cursor-pointer inline-flex items-center gap-1.5 shrink-0 transition-colors ${
                       isSel
                         ? "bg-teal-600 text-white border-teal-700"
-                        : "bg-white text-slate-700 border-slate-200 hover:bg-teal-50"
+                        : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-teal-50"
                     }`}
                   >
                     <span>{grp.emoji}</span>
                     <span>{grp.key}</span>
                     <span
-                      className={`text-[10px] px-1.5 rounded-full ${
-                        isSel ? "bg-white/25 text-white" : "bg-slate-100 text-slate-500"
+                      className={`text-[11px] px-1.5 rounded-full ${
+                        isSel ? "bg-white/25 text-white" : "bg-white text-slate-500 border border-slate-200"
                       }`}
                     >
                       {count}
@@ -1349,46 +1584,45 @@ export default function VocabularyModule({
                 );
               })}
             </div>
-
-            {/* Grouped Support Word Cards */}
-            {filteredSupportWords.length === 0 ? (
-              <div className="py-8 text-center text-sm text-slate-500 bg-white rounded-2xl border border-teal-100">
-                검색어와 일치하는 필수 단어가 없어요.
-              </div>
-            ) : (
-              <div className="space-y-5">
-                {groupedSupportEntries.map((section) => (
-                  <div key={section.key} className="space-y-2.5">
-                    <div className="flex items-center gap-2 text-sm font-bold text-teal-900">
-                      <span>{section.emoji}</span>
-                      <span>{section.key}</span>
-                      <span className="text-xs font-semibold text-teal-700/70">
-                        ({section.words.length})
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 sm:gap-4">
-                      {section.words.map((word) => (
-                        <VocabCard
-                          key={word.id}
-                          word={word}
-                          isStarred={starredIds.has(word.id)}
-                          onToggleStar={toggleStar}
-                          voiceGender={voiceGender}
-                          forceFlipped={globalFlipped}
-                          cardHeight="18.5rem"
-                          collections={collections}
-                          onToggleWordInCollection={onToggleWordInCollection}
-                          onCreateCollectionWithWord={onCreateCollectionWithWord}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
-        )}
-      </section>
+
+          {filteredSupportWords.length === 0 ? (
+            <div className="py-10 text-center text-sm text-slate-500 bg-white rounded-2xl border border-teal-100">
+              검색어와 일치하는 필수 단어가 없어요.
+            </div>
+          ) : (
+            <div className="space-y-5">
+              {groupedSupportEntries.map((section) => (
+                <div key={section.key} className="space-y-3">
+                  <div className="flex items-center gap-2 text-base font-normal text-teal-900">
+                    <span>{section.emoji}</span>
+                    <span>{section.key}</span>
+                    <span className="text-xs text-teal-700/80">
+                      ({section.words.length})
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
+                    {section.words.map((word) => (
+                      <VocabCard
+                        key={word.id}
+                        word={word}
+                        isStarred={starredIds.has(word.id)}
+                        onToggleStar={toggleStar}
+                        voiceGender={voiceGender}
+                        forceFlipped={globalFlipped}
+                        cardHeight="19.5rem"
+                        collections={collections}
+                        onToggleWordInCollection={onToggleWordInCollection}
+                        onCreateCollectionWithWord={onCreateCollectionWithWord}
+                      />
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

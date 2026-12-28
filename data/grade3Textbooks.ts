@@ -421,12 +421,14 @@ export function getLessonSlotWords(
       break;
     case "color":
       for (const w of COLORS) if (kws.includes(w)) add(w, w);
+      for (const w of ["red", "orange", "yellow", "green", "blue", "black"]) add(w, w);
       break;
     case "action":
       for (const w of kws) if (ACTIONS.has(w)) add(w, w);
       break;
     case "feeling":
       for (const w of kws) if (FEELINGS.has(w)) add(w, w);
+      for (const w of ["happy", "sad", "angry", "hungry", "tired"]) add(w, w);
       break;
     case "size":
       for (const w of kws) if (SIZES.has(w)) add(w, w);
@@ -445,6 +447,7 @@ export function getLessonSlotWords(
       break;
     case "weather":
       for (const w of kws) if (WEATHER.has(w)) add(w, w);
+      for (const w of ["sunny", "cloudy", "raining", "snowing", "windy"]) add(w, w);
       break;
     case "command": {
       const hasDont = l.expressions.some((e) => /Don't/.test(e));

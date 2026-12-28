@@ -16,6 +16,7 @@
 html {
   min-height: 100vh;
   overflow-x: hidden;
+  scrollbar-gutter: stable;
   background-color: #fffaf0;
   background-image: linear-gradient(to bottom, rgba(254, 243, 199, 0.9), rgba(255, 237, 213, 0.5), rgba(224, 242, 254, 0.6));
   background-attachment: fixed;
@@ -72,13 +73,30 @@ input[type="submit"],
     border-color 0.18s ease;
 }
 
+/* Chunky 3D-pressable look: solid thick bottom edge that collapses on press */
+.modu-tactile-btn {
+  box-shadow: 0 4px 0 0 rgba(30, 41, 59, 0.18);
+}
+
 .modu-tactile-btn:hover:not(:disabled) {
-  transform: translateY(-3px);
-  box-shadow: 0 8px 18px -4px rgba(30, 41, 59, 0.12);
+  box-shadow: 0 4px 0 0 rgba(30, 41, 59, 0.22);
+  filter: brightness(1.03);
 }
 
 .modu-tactile-btn:active:not(:disabled) {
-  transform: translateY(1px) scale(0.98);
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 0 rgba(30, 41, 59, 0.18);
+}
+
+/* Distraction-free study mode: dim header controls, restore on hover/focus/tap (no layout shift) */
+.modu-study-dim {
+  opacity: 0.5;
+  transition: opacity 0.2s ease;
+}
+.modu-study-dim:hover,
+.modu-study-dim:focus-within,
+.modu-study-dim:active {
+  opacity: 1;
 }
 
 h1, h2, h3, h4, button, nav, input, select, textarea {
@@ -127,6 +145,7 @@ h1, h2, h3, h4, button, nav, input, select, textarea {
 .font-quicksand {
   font-family: var(--font-english);
   letter-spacing: 0.01em;
+  word-spacing: 0.06em;
   word-break: normal;
 }
 
@@ -276,4 +295,49 @@ h1, h2, h3, h4, button, nav, input, select, textarea {
   animation-name: stroke-draw;
   animation-timing-function: cubic-bezier(0.35, 0, 0.25, 1);
   animation-fill-mode: forwards;
+}
+
+/* ── AnimalBuddy moods (transform-box keeps SVG groups rotating around their own centre) ── */
+.buddy-svg g, .buddy-svg { transform-box: fill-box; transform-origin: center; }
+.buddy-svg { transform-origin: 50% 90%; transform-box: view-box; }
+.buddy-idle .buddy-eyes { animation: buddy-blink 4.5s infinite; }
+.buddy-happy { animation: buddy-squash 0.55s ease-out 1; }
+.buddy-retry { transform: rotate(6deg); transition: transform 0.25s ease; }
+.buddy-listening .buddy-ears { animation: buddy-wiggle 0.5s ease-in-out infinite; }
+.buddy-celebrate { animation: buddy-jump 0.6s ease-out 2; }
+.buddy-sparkle { animation: buddy-float 1s ease-out 1 forwards; }
+@keyframes buddy-blink { 0%, 94%, 100% { transform: scaleY(1); } 97% { transform: scaleY(0.1); } }
+@keyframes buddy-squash { 0% { transform: scale(1, 1); } 30% { transform: scale(1.12, 0.88); } 60% { transform: scale(0.92, 1.1) translateY(-6px); } 100% { transform: scale(1, 1); } }
+@keyframes buddy-wiggle { 0%, 100% { transform: rotate(0deg); } 25% { transform: rotate(-4deg); } 75% { transform: rotate(4deg); } }
+@keyframes buddy-jump { 0% { transform: translateY(0); } 45% { transform: translateY(-14px) scale(1.04, 0.98); } 100% { transform: translateY(0); } }
+@keyframes buddy-float { 0% { opacity: 1; transform: translateY(0); } 100% { opacity: 0; transform: translateY(-14px); } }
+@media (prefers-reduced-motion: reduce) {
+  .buddy-svg, .buddy-svg *, .buddy-sparkle { animation: none !important; }
+}
+
+/* ── Day 4 micro-set completion confetti (2s lightweight CSS burst) ── */
+@keyframes micro-confetti-fall {
+  0% {
+    transform: translateY(-12px) rotate(0deg);
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(190px) rotate(420deg);
+    opacity: 0;
+  }
+}
+
+.micro-confetti-piece {
+  animation: micro-confetti-fall 1.9s cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .micro-confetti-layer,
+  .micro-confetti-piece {
+    display: none !important;
+    animation: none !important;
+  }
 }

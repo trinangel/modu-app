@@ -101,7 +101,7 @@ export default function AccountMenu({
         aria-haspopup="menu"
         aria-expanded={isOpen}
         title={profile ? `내 계정 (${profile.displayNickname})` : "내 계정"}
-        className={`modu-tactile-btn h-11 sm:h-12 lg:h-14 px-2.5 sm:px-3 rounded-xl text-xs sm:text-sm lg:text-base font-normal shadow-xs whitespace-nowrap cursor-pointer flex items-center gap-1.5 border-2 transition-colors ${
+        className={`modu-tactile-btn py-2 px-3 xl:px-3.5 rounded-xl text-sm font-normal shadow-xs whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 border-2 transition-colors ${
           profile
             ? "bg-emerald-50 text-emerald-900 border-emerald-300 hover:bg-emerald-100"
             : "bg-white text-slate-700 border-slate-200 hover:bg-amber-50 hover:border-amber-300"

@@ -36,6 +36,8 @@ import MySetView from "@/components/MySetView";
 import MatchingGameModule from "@/components/MatchingGameModule";
 import TextbookOnboardingModal from "@/components/TextbookOnboardingModal";
 import AccountMenu from "@/components/AccountMenu";
+import { Volume2 as SoundOnIcon, VolumeX as SoundOffIcon } from "lucide-react";
+import { playChime, installChimeUnlock } from "@/lib/soundChimes";
 import EmojiAuthModal from "@/components/EmojiAuthModal";
 import AccountSettingsModal from "@/components/AccountSettingsModal";
 import ReviewWordsModal from "@/components/ReviewWordsModal";
@@ -178,6 +180,69 @@ export default function Home() {
   const [isTextbookPickerOpen, setIsTextbookPickerOpen] = useState<boolean>(false);
   const [isFirstVisitPicker, setIsFirstVisitPicker] = useState<boolean>(false);
   const [view, setView] = useState<ViewId>("dashboard");
+
+  // Sync top-level active tab with URL query param (?tab=...) so browser refresh stays on page
+  const navigateView = useCallback((nextView: ViewId) => {
+    setView(nextView);
+    if (typeof window === "undefined") return;
+    const slugMap: Record<ViewId, string | null> = {
+      dashboard: null,
+      phonics: "phonics",
+      vocabulary: "vocab",
+      sentences: "sentences",
+      game: "games",
+      myset: "my-words",
+    };
+    const url = new URL(window.location.href);
+    // Clear sub-tab query params when switching top-level tabs
+    url.searchParams.delete("sub");
+    url.searchParams.delete("mode");
+    url.searchParams.delete("az");
+    url.searchParams.delete("lab");
+    url.searchParams.delete("view");
+    const slug = slugMap[nextView];
+    if (slug) {
+      url.searchParams.set("tab", slug);
+    } else {
+      url.searchParams.delete("tab");
+    }
+    const nextHref = `${url.pathname}${url.search}${url.hash}`;
+    const currentHref = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (nextHref !== currentHref) {
+      window.history.pushState(null, "", nextHref);
+    }
+  }, []);
+
+  useEffect(() => {
+    const parseTab = (raw: string | null): ViewId => {
+      switch (raw) {
+        case "phonics":
+          return "phonics";
+        case "vocab":
+        case "vocabulary":
+          return "vocabulary";
+        case "sentences":
+          return "sentences";
+        case "games":
+        case "game":
+          return "game";
+        case "my-words":
+        case "myset":
+          return "myset";
+        case "home":
+        case "dashboard":
+        default:
+          return "dashboard";
+      }
+    };
+    const syncFromLocation = () => {
+      const params = new URLSearchParams(window.location.search);
+      setView(parseTab(params.get("tab")));
+    };
+    syncFromLocation();
+    window.addEventListener("popstate", syncFromLocation);
+    return () => window.removeEventListener("popstate", syncFromLocation);
+  }, []);
   const [collections, setCollections] = useState<WordCollection[]>(() => [
     createDefaultCollection(),
   ]);
@@ -275,6 +340,13 @@ export default function Home() {
     setReviewWordIds(loadReviewWordIds());
     setSoundEnabled(loadSoundEnabled());
 
+    const removeChimeUnlock = installChimeUnlock();
+    const onTactilePress = (ev: Event) => {
+      const el = (ev.target as HTMLElement | null)?.closest?.(".modu-tactile-btn");
+      if (el && !(el as HTMLButtonElement).disabled) playChime("pop");
+    };
+    document.addEventListener("click", onTactilePress);
+
     const savedSelection = loadTextbookSelection();
     if (savedSelection) {
       setGrade(Number(savedSelection.grade) as Grade);
@@ -305,6 +377,8 @@ export default function Home() {
 
     return () => {
       cancelled = true;
+      removeChimeUnlock();
+      document.removeEventListener("click", onTactilePress);
     };
   }, [applyAuthenticatedProfile]);
 
@@ -561,96 +635,112 @@ export default function Home() {
       {/* Top Navigation Header                                         */}
       {/* ───────────────────────────────────────────────────────────── */}
       <header className="sticky top-0 z-50 shrink-0 w-full bg-white/95 backdrop-blur-md border-b border-amber-200/80 shadow-xs transition-all">
-        <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-10">
-          {/* Top Bar: Taller Brand Logo + 5 Equal-Sized Nav Tabs + Right Action Buttons */}
-          <div className="flex items-center justify-between py-3.5 sm:py-4 gap-3 lg:gap-6">
+        <div className="w-full max-w-[1440px] mx-auto px-4 sm:px-6">
+          {/* Top Bar: Chunky Non-Overlapping Single Flex Row (Logo + Nav Tabs + Right Controls) */}
+          <div className="flex items-center justify-between min-h-16 py-3 gap-2 lg:gap-3">
             {/* Brand Logo ("M" in Londrina Solid, "MODU" in Londrina Sketch) */}
             <button
-              onClick={() => setView("dashboard")}
-              className="flex items-center gap-3 text-left group transition-transform hover:scale-[1.01] shrink-0 cursor-pointer"
+              onClick={() => navigateView("dashboard")}
+              className="flex items-center gap-2 sm:gap-2.5 text-left group transition-transform hover:scale-[1.01] shrink-0 cursor-pointer"
             >
               <div
-                className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-gradient-to-tr from-amber-500 via-orange-400 to-amber-600 flex items-center justify-center shadow-md shadow-amber-500/25 text-white text-3xl sm:text-4xl leading-none group-hover:rotate-2 transition-transform font-ui"
+                className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-gradient-to-tr from-amber-500 via-orange-400 to-amber-600 flex items-center justify-center shadow-md shadow-amber-500/25 text-white text-3xl leading-none group-hover:rotate-2 transition-transform font-ui"
                 style={{ fontFamily: "'Londrina Solid', sans-serif" }}
               >
                 M
               </div>
               <span
-                className="text-3xl sm:text-4xl lg:text-5xl font-normal text-amber-950 tracking-wider leading-none font-logo"
+                className="text-3xl sm:text-[2rem] xl:text-4xl font-normal text-amber-950 tracking-wider leading-none font-logo"
                 style={{ fontFamily: "'Londrina Sketch', cursive" }}
               >
                 MODU
               </span>
             </button>
 
-            {/* Center Navigation Tabs (5 Strictly Equal-Width Tabs, Same Size Across Grades 3-6, Zero Cutoff) */}
-            <nav className="hidden md:grid grid-cols-5 gap-2 flex-1 max-w-[700px] min-w-0">
-              <button
-                onClick={() => setView("dashboard")}
-                className={`modu-tactile-btn w-full h-12 lg:h-14 px-2 rounded-xl text-base lg:text-lg xl:text-xl flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${view === "dashboard"
-                  ? "bg-amber-400 text-amber-950 border-amber-500 shadow-xs"
-                  : "bg-amber-50/70 border-amber-200/80 text-slate-700 hover:text-amber-950 hover:bg-amber-100/70 hover:border-amber-300"
-                  }`}
-              >
-                <span>{ui.nav.home}</span>
-              </button>
-              <button
-                onClick={() => setView("phonics")}
-                className={`modu-tactile-btn w-full h-12 lg:h-14 px-2 rounded-xl text-base lg:text-lg xl:text-xl flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${view === "phonics"
-                  ? "bg-amber-500 text-white border-amber-600 shadow-xs"
-                  : "bg-amber-50/70 border-amber-200/80 text-slate-700 hover:text-amber-900 hover:bg-amber-100/70 hover:border-amber-300"
-                  }`}
-              >
-                <span>{ui.nav.phonics}</span>
-              </button>
-              <button
-                onClick={() => setView("vocabulary")}
-                className={`modu-tactile-btn w-full h-12 lg:h-14 px-2 rounded-xl text-base lg:text-lg xl:text-xl flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${view === "vocabulary"
-                  ? "bg-indigo-600 text-white border-indigo-700 shadow-xs"
-                  : "bg-amber-50/70 border-amber-200/80 text-slate-700 hover:text-indigo-800 hover:bg-amber-100/70 hover:border-amber-300"
-                  }`}
-              >
-                <span>{ui.nav.vocabulary}</span>
-              </button>
-              <button
-                onClick={() => setView("sentences")}
-                className={`modu-tactile-btn w-full h-12 lg:h-14 px-2 rounded-xl text-base lg:text-lg xl:text-xl flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${view === "sentences"
-                  ? "bg-rose-500 text-white border-rose-600 shadow-xs"
-                  : "bg-amber-50/70 border-amber-200/80 text-slate-700 hover:text-rose-800 hover:bg-amber-100/70 hover:border-amber-300"
-                  }`}
-              >
-                <span>{ui.nav.sentences}</span>
-              </button>
-              <button
-                onClick={() => setView("game")}
-                className={`modu-tactile-btn w-full h-12 lg:h-14 px-2 rounded-xl text-base lg:text-lg xl:text-xl flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${view === "game"
-                  ? "bg-emerald-500 text-white border-emerald-600 shadow-xs"
-                  : "bg-amber-50/70 border-amber-200/80 text-slate-700 hover:text-emerald-800 hover:bg-amber-100/70 hover:border-amber-300"
-                  }`}
-              >
-                <span>{ui.nav.game}</span>
-              </button>
+            {/* Center Navigation Tabs (Equal-width 5-column grid matching the widest tab) */}
+            <nav className={`hidden md:flex items-center justify-center flex-1 min-w-0 ${view !== "dashboard" && view !== "myset" ? "modu-study-dim" : ""}`}>
+              <div className="inline-grid grid-cols-5 gap-1.5 lg:gap-2 max-w-full">
+                <button
+                  onClick={() => navigateView("dashboard")}
+                  className={`modu-tactile-btn w-full py-2.5 px-2.5 lg:px-3 xl:px-3.5 rounded-xl text-sm lg:text-[15px] xl:text-base flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${view === "dashboard"
+                    ? "bg-amber-400 text-amber-950 border-amber-500 shadow-xs"
+                    : "bg-amber-50/70 border-amber-200/80 text-slate-700 hover:text-amber-950 hover:bg-amber-100/70 hover:border-amber-300"
+                    }`}
+                >
+                  <span>{ui.nav.home}</span>
+                </button>
+                <button
+                  onClick={() => navigateView("phonics")}
+                  className={`modu-tactile-btn w-full py-2.5 px-2.5 lg:px-3 xl:px-3.5 rounded-xl text-sm lg:text-[15px] xl:text-base flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${view === "phonics"
+                    ? "bg-amber-500 text-white border-amber-600 shadow-xs"
+                    : "bg-amber-50/70 border-amber-200/80 text-slate-700 hover:text-amber-900 hover:bg-amber-100/70 hover:border-amber-300"
+                    }`}
+                >
+                  <span>{ui.nav.phonics}</span>
+                </button>
+                <button
+                  onClick={() => navigateView("vocabulary")}
+                  className={`modu-tactile-btn w-full py-2.5 px-2.5 lg:px-3 xl:px-3.5 rounded-xl text-sm lg:text-[15px] xl:text-base flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${view === "vocabulary"
+                    ? "bg-indigo-600 text-white border-indigo-700 shadow-xs"
+                    : "bg-amber-50/70 border-amber-200/80 text-slate-700 hover:text-indigo-800 hover:bg-amber-100/70 hover:border-amber-300"
+                    }`}
+                >
+                  <span>{ui.nav.vocabulary}</span>
+                </button>
+                <button
+                  onClick={() => navigateView("sentences")}
+                  className={`modu-tactile-btn w-full py-2.5 px-2.5 lg:px-3 xl:px-3.5 rounded-xl text-sm lg:text-[15px] xl:text-base flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${view === "sentences"
+                    ? "bg-rose-500 text-white border-rose-600 shadow-xs"
+                    : "bg-amber-50/70 border-amber-200/80 text-slate-700 hover:text-rose-800 hover:bg-amber-100/70 hover:border-amber-300"
+                    }`}
+                >
+                  <span>{ui.nav.sentences}</span>
+                </button>
+                <button
+                  onClick={() => navigateView("game")}
+                  className={`modu-tactile-btn w-full py-2.5 px-2.5 lg:px-3 xl:px-3.5 rounded-xl text-sm lg:text-[15px] xl:text-base flex items-center justify-center whitespace-nowrap cursor-pointer border-2 ${view === "game"
+                    ? "bg-emerald-500 text-white border-emerald-600 shadow-xs"
+                    : "bg-amber-50/70 border-amber-200/80 text-slate-700 hover:text-emerald-800 hover:bg-amber-100/70 hover:border-amber-300"
+                    }`}
+                >
+                  <span>{ui.nav.game}</span>
+                </button>
+              </div>
             </nav>
 
             {/* Right Action Cluster: Persistent Textbook Switcher + My Wordbook + Account Menu */}
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className={`flex items-center gap-1.5 lg:gap-2 shrink-0 ${view !== "dashboard" && view !== "myset" ? "modu-study-dim" : ""}`}>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !soundEnabled;
+                  setSoundEnabled(next);
+                  saveSoundEnabled(next);
+                  if (next) playChime("ding");
+                }}
+                aria-pressed={soundEnabled}
+                title={soundEnabled ? "소리 끄기" : "소리 켜기"}
+                className="modu-tactile-btn h-10 w-10 rounded-xl border-2 bg-amber-50 border-amber-200/90 text-amber-950 hover:bg-amber-100 flex items-center justify-center shrink-0 cursor-pointer"
+              >
+                {soundEnabled ? <SoundOnIcon size={17} /> : <SoundOffIcon size={17} />}
+              </button>
               <button
                 type="button"
                 onClick={openTextbookPicker}
                 title="학년 및 교과서 변경하기"
-                className={`modu-tactile-btn h-11 sm:h-12 lg:h-14 px-2 sm:px-3 rounded-xl text-xs sm:text-sm lg:text-base font-bold shadow-xs whitespace-nowrap cursor-pointer flex items-center gap-1 border-2 transition-colors ${meta.bannerVoicePill}`}
+                className={`modu-tactile-btn py-2 px-3 xl:px-3.5 rounded-xl text-sm font-bold shadow-xs whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 border-2 transition-colors ${meta.bannerVoicePill}`}
               >
-                <BookOpen size={16} className="shrink-0" />
-                <span className="max-w-[92px] sm:max-w-[138px] truncate">
+                <BookOpen size={15} className="shrink-0" />
+                <span className="max-w-[92px] sm:max-w-[132px] truncate">
                   {grade}학년 · {formatPublisherLabel(grade, selectedPublisher)}
                 </span>
                 <ChevronDown size={13} className="shrink-0 opacity-75" />
               </button>
 
-              {/* My Practice Set Button — Consistent Width Across Grades */}
+              {/* My Practice Set Button — Touch-Friendly Padding */}
               <button
-                onClick={() => setView("myset")}
-                className={`modu-tactile-btn h-11 sm:h-12 lg:h-14 sm:min-w-[126px] xl:min-w-[152px] px-2.5 sm:px-3 rounded-xl text-xs sm:text-sm lg:text-base shadow-xs whitespace-nowrap cursor-pointer flex items-center justify-center gap-1.5 border-2 ${view === "myset"
+                onClick={() => navigateView("myset")}
+                className={`modu-tactile-btn w-auto py-2 px-3 xl:px-3.5 rounded-xl text-sm shadow-xs whitespace-nowrap shrink-0 cursor-pointer flex items-center justify-center gap-1.5 border-2 ${view === "myset"
                   ? "bg-gradient-to-r from-amber-400 to-amber-500 text-white border-amber-500 shadow-sm"
                   : "bg-amber-50 text-amber-950 hover:bg-amber-100 border-amber-200/90"
                   }`}
@@ -671,7 +761,7 @@ export default function Home() {
                 reviewWordCount={reviewWordIds.length}
                 onOpenLogin={handleOpenLogin}
                 onOpenRegister={handleOpenRegister}
-                onOpenMyWordbook={() => setView("myset")}
+                onOpenMyWordbook={() => navigateView("myset")}
                 onOpenReviewWords={() => {
                   setReviewWordIds(loadReviewWordIds());
                   setReviewModalOpen(true);
@@ -689,7 +779,7 @@ export default function Home() {
           {/* Mobile Navigation Row (visible on screens below md, 5 equal h-11 cells, No Emojis, Larger Text) */}
           <div className="grid md:hidden grid-cols-5 gap-1.5 pb-2.5 pt-2 border-t border-amber-100/70">
             <button
-              onClick={() => setView("dashboard")}
+              onClick={() => navigateView("dashboard")}
               className={`modu-tactile-btn h-11 px-2 rounded-xl text-base flex items-center justify-center whitespace-nowrap ${view === "dashboard"
                 ? "bg-amber-400 text-amber-950 shadow-xs"
                 : "bg-amber-50/70 text-slate-600 hover:text-amber-950"
@@ -698,7 +788,7 @@ export default function Home() {
               <span className="truncate">{ui.nav.home}</span>
             </button>
             <button
-              onClick={() => setView("phonics")}
+              onClick={() => navigateView("phonics")}
               className={`modu-tactile-btn h-11 px-2 rounded-xl text-base flex items-center justify-center whitespace-nowrap ${view === "phonics"
                 ? "bg-amber-500 text-white shadow-xs"
                 : "bg-amber-50/70 text-slate-600 hover:text-amber-900"
@@ -707,7 +797,7 @@ export default function Home() {
               <span className="truncate">{ui.nav.phonics}</span>
             </button>
             <button
-              onClick={() => setView("vocabulary")}
+              onClick={() => navigateView("vocabulary")}
               className={`modu-tactile-btn h-11 px-2 rounded-xl text-base flex items-center justify-center whitespace-nowrap ${view === "vocabulary"
                 ? "bg-indigo-500 text-white shadow-xs"
                 : "bg-amber-50/70 text-slate-600 hover:text-indigo-800"
@@ -716,7 +806,7 @@ export default function Home() {
               <span className="truncate">{ui.nav.vocabulary}</span>
             </button>
             <button
-              onClick={() => setView("sentences")}
+              onClick={() => navigateView("sentences")}
               className={`modu-tactile-btn h-11 px-2 rounded-xl text-base flex items-center justify-center whitespace-nowrap ${view === "sentences"
                 ? "bg-rose-500 text-white shadow-xs"
                 : "bg-amber-50/70 text-slate-600 hover:text-rose-800"
@@ -725,7 +815,7 @@ export default function Home() {
               <span className="truncate">{ui.nav.sentences}</span>
             </button>
             <button
-              onClick={() => setView("game")}
+              onClick={() => navigateView("game")}
               className={`modu-tactile-btn h-11 px-2 rounded-xl text-base flex items-center justify-center whitespace-nowrap ${view === "game"
                 ? "bg-emerald-500 text-white shadow-xs"
                 : "bg-amber-50/70 text-slate-600 hover:text-emerald-800"
@@ -793,10 +883,10 @@ export default function Home() {
       {/* ───────────────────────────────────────────────────────────── */}
       <main
         className={`w-full max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-10 ${view === "dashboard"
-          ? "flex-1 flex flex-col justify-center py-5 sm:py-6"
+          ? "flex-1 flex flex-col justify-center py-7 sm:py-10"
           : view === "myset"
             ? "py-4 sm:py-5"
-            : "py-6 sm:py-8"
+            : "py-5 sm:py-7"
           }`}
       >
         {view === "dashboard" && (
@@ -808,39 +898,39 @@ export default function Home() {
               {modules.map((mod) => (
                 <div
                   key={mod.id}
-                  onClick={() => setView(mod.id)}
-                  className="modu-card-lift bg-white rounded-3xl border-2 border-amber-100/90 hover:border-amber-300 p-5 lg:p-6 shadow-xs cursor-pointer flex flex-col justify-between group relative overflow-hidden"
+                  onClick={() => navigateView(mod.id)}
+                  className="modu-card-lift bg-white rounded-3xl border-2 border-amber-100/90 hover:border-amber-300 min-h-[300px] sm:min-h-[330px] lg:min-h-[360px] p-6 lg:p-7 shadow-xs cursor-pointer flex flex-col justify-between group relative overflow-hidden"
                 >
-                  <div className="flex items-center justify-between gap-2 mb-3.5">
+                  <div className="flex items-center justify-between gap-2 mb-5">
                     <div
-                      className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center transition-transform duration-200 group-hover:scale-108 shrink-0 ${mod.badgeBg}`}
+                      className={`w-14 h-14 sm:w-16 sm:h-16 rounded-2xl flex items-center justify-center transition-transform duration-200 group-hover:scale-108 shrink-0 ${mod.badgeBg}`}
                     >
                       {mod.icon}
                     </div>
                     <span
-                      className={`text-xs sm:text-sm px-3 py-1 rounded-xl border ${mod.pillBadge}`}
+                      className={`text-xs sm:text-sm px-3.5 py-1.5 rounded-xl border whitespace-nowrap ${mod.pillBadge}`}
                     >
                       {mod.tag}
                     </span>
                   </div>
 
-                  <div className="space-y-2">
+                  <div className="space-y-3 my-auto py-2">
                     <div>
-                      <h3 className="text-xl sm:text-[1.45rem] font-normal text-slate-800 tracking-tight group-hover:text-amber-600 transition-colors leading-snug whitespace-nowrap">
+                      <h3 className="text-2xl sm:text-[1.6rem] font-normal text-slate-800 tracking-tight group-hover:text-amber-600 transition-colors leading-snug break-keep">
                         {mod.title}
                       </h3>
-                      <p className="text-sm sm:text-base text-amber-900/80 mt-0.5 whitespace-nowrap">
+                      <p className="text-sm sm:text-base text-amber-900/80 mt-1 break-keep">
                         {mod.korean}
                       </p>
                     </div>
-                    <p className="text-sm text-slate-600 leading-relaxed">
+                    <p className="text-sm sm:text-[15px] text-slate-600 leading-relaxed break-keep">
                       {mod.descKo}
                     </p>
                   </div>
 
-                  <div className="pt-4">
+                  <div className="pt-6">
                     <button
-                      className={`modu-tactile-btn w-full h-11 sm:h-12 px-5 rounded-xl text-base sm:text-lg flex items-center justify-center gap-2 shadow-xs cursor-pointer ${mod.btnBg}`}
+                      className={`modu-tactile-btn w-full h-12 sm:h-[52px] px-5 rounded-xl text-base sm:text-lg flex items-center justify-center gap-2 shadow-xs cursor-pointer ${mod.btnBg}`}
                     >
                       <span>{mod.cta}</span>
                       <ChevronRight size={20} />
@@ -858,13 +948,14 @@ export default function Home() {
             grade={grade}
             starredIds={starredIds}
             toggleStar={toggleStar}
-            setView={setView}
+            setView={navigateView}
             collections={collections}
             onToggleWordInCollection={handleToggleWordInCollection}
             onCreateCollectionWithWord={handleCreateCollectionWithWord}
             selectedPublisher={selectedPublisher}
             onOpenTextbookPicker={openTextbookPicker}
             onSelectPublisher={handlePublisherOnlyChange}
+            studentNickname={studentProfile?.nickname ?? null}
           />
         )}
 
@@ -875,7 +966,7 @@ export default function Home() {
             onOpenTextbookPicker={openTextbookPicker}
             starredIds={starredIds}
             toggleStar={toggleStar}
-            setView={setView}
+            setView={navigateView}
             collections={collections}
             activeCollectionId={activeCollectionId}
             setActiveCollectionId={setActiveCollectionId}
@@ -887,16 +978,23 @@ export default function Home() {
         )}
 
         {view === "phonics" && (
-          <PhonicsModule grade={grade} setView={setView} />
+          <PhonicsModule
+            grade={grade}
+            setView={navigateView}
+            selectedPublisher={selectedPublisher}
+            onOpenTextbookPicker={openTextbookPicker}
+            studentNickname={studentProfile?.nickname ?? null}
+          />
         )}
 
         {view === "sentences" && (
           <SentencesModule
             grade={grade}
-            setView={setView}
+            setView={navigateView}
             selectedPublisher={selectedPublisher}
             onOpenTextbookPicker={openTextbookPicker}
             onSelectPublisher={handlePublisherOnlyChange}
+            studentNickname={studentProfile?.nickname ?? null}
           />
         )}
 
@@ -905,9 +1003,10 @@ export default function Home() {
             grade={grade}
             selectedPublisher={selectedPublisher}
             onOpenTextbookPicker={openTextbookPicker}
-            setView={setView}
+            setView={navigateView}
             collections={collections}
             initialCollectionId={activeCollectionId}
+            studentNickname={studentProfile?.nickname ?? null}
           />
         )}
       </main>
@@ -965,7 +1064,7 @@ export default function Home() {
         onClearAll={() => {
           setReviewWordIds(clearReviewWordIds());
         }}
-        onGoToMyWordbook={() => setView("myset")}
+        onGoToMyWordbook={() => navigateView("myset")}
       />
 
       <GameRecordsModal

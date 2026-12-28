@@ -7,9 +7,16 @@ import type { LessonQuickTip } from "@/data/lessonQuickTips";
 interface Props {
   tips: LessonQuickTip[];
   scopeKey: string;
+  /** `inline` renders a compact pill with an anchored popover (no layout push) */
+  variant?: "block" | "inline";
 }
 
-export default function QuickTipCard({ tips, scopeKey }: Props) {
+export default function QuickTipCard({
+  tips,
+  scopeKey,
+  variant = "block",
+}: Props) {
+  const isInline = variant === "inline";
   const [isOpen, setIsOpen] = useState(false);
   const [showPronMeaning, setShowPronMeaning] = useState(false);
 
@@ -21,22 +28,28 @@ export default function QuickTipCard({ tips, scopeKey }: Props) {
   if (tips.length === 0) return null;
 
   const closedLabel =
-    tips.length > 1 ? `💡 꿀팁 보기 (${tips.length})` : "💡 꿀팁 보기";
+    tips.length > 1 ? `🍯 꿀팁 보기 (${tips.length})` : "🍯 꿀팁 보기";
 
   return (
-    <div className="space-y-0">
+    <div className={isInline ? "relative inline-block" : "space-y-0"}>
       <button
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
         aria-expanded={isOpen}
         className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200/90 bg-amber-50/90 hover:bg-amber-100/80 px-3 py-1.5 text-xs font-bold text-amber-900 cursor-pointer transition-colors"
       >
-        <span>{isOpen ? "💡 꿀팁 접기" : closedLabel}</span>
+        <span>{isOpen ? "🍯 꿀팁 접기" : closedLabel}</span>
         {isOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
       </button>
 
       {isOpen && (
-        <div className="mt-2 rounded-2xl border border-amber-200/80 bg-amber-50/55 px-3.5 sm:px-4 py-3 space-y-3">
+        <div
+          className={`rounded-2xl border border-amber-200/80 px-3.5 sm:px-4 py-3 space-y-3 ${
+            isInline
+              ? "absolute left-0 top-full mt-1.5 z-30 w-[min(88vw,28rem)] bg-amber-50 shadow-lg"
+              : "mt-2 bg-amber-50/55"
+          }`}
+        >
           {tips.map((tip, idx) => (
             <div
               key={tip.id}
@@ -66,7 +79,7 @@ export default function QuickTipCard({ tips, scopeKey }: Props) {
                 )}
               </div>
 
-              {tip.lines.map((line, li) => (
+              {tip.lines.slice(0, 1).map((line, li) => (
                 <p
                   key={li}
                   className="text-xs sm:text-sm text-slate-700 leading-relaxed"

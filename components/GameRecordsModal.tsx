@@ -23,6 +23,7 @@ const GAME_MODES = [
   { mode: "quiz" as const, emoji: "🎯", label: "4지선다 퀴즈" },
   { mode: "maze" as const, emoji: "🐥", label: "미로 추격전" },
   { mode: "pairs" as const, emoji: "🔗", label: "단어 짝맞추기" },
+  { mode: "soundpop" as const, emoji: "🫧", label: "사운드 팝" },
 ];
 
 export default function GameRecordsModal({
@@ -53,7 +54,7 @@ export default function GameRecordsModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-white rounded-3xl border-2 border-amber-200 max-w-4xl w-full max-h-[86vh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-4 animate-bounce-in"
+        className="bg-white rounded-3xl border-2 border-amber-200 max-w-5xl w-full max-h-[86vh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-4 animate-bounce-in"
       >
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <h2
@@ -98,7 +99,7 @@ export default function GameRecordsModal({
             아직 저장된 게임 기록이 없어요! 게임을 플레이하면 최고 점수가 자동으로 저장돼요.
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
             {GAME_MODES.map(({ mode, emoji, label }) => {
               const topList = getTopScoresForMode(records, mode, 3);
               const best = topList[0]?.score ?? 0;

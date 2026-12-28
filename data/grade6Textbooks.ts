@@ -1565,7 +1565,7 @@ export function getGrade6LessonSlotWords(
   switch (kind) {
     case "ordinal":
       for (const o of ["first", "second", "third", "fourth", "fifth", "sixth"]) {
-        if (lowerSet.has(o)) add(o, o);
+        add(o, o);
       }
       break;
     case "month-date":
@@ -1605,9 +1605,8 @@ export function getGrade6LessonSlotWords(
       }
       break;
     case "season":
-      for (const s of ["spring", "summer", "fall", "autumn", "winter"]) {
-        if (lowerSet.has(s)) add(s, s);
-      }
+      for (const s of ["spring", "summer", "fall", "winter"]) add(s, s);
+      if (lowerSet.has("autumn")) add("autumn", "autumn");
       break;
     case "eco-action":
       for (const a of ["save energy", "save water", "recycle cans and bottles", "use a cup", "turn off the lights"]) {

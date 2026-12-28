@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { playChime } from "@/lib/soundChimes";
 import {
   ChevronUp,
   ChevronDown,
@@ -262,6 +263,7 @@ export default function MazeChaseGame({
       }
     } else {
       setWrongId(tile.word.id);
+      playChime("boop");
       setMessage("앗! 다시 찾아볼까요? 💡");
       setTimeout(() => setWrongId(null), 700);
     }

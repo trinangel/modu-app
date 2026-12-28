@@ -15,6 +15,8 @@ export interface SpeakOptions {
   wordSlug?: string;
   /** Check vocabulary sentence MP3s first, else resolve deduplicated `/audio/voice/patterns/<sentence-slug>.mp3` */
   isPatternSentence?: boolean;
+  /** Skip pre-generated MP3 lookup and speak instantly via Browser TTS (`en-US`) */
+  preferBrowserTts?: boolean;
   /** Play pre-generated phonics audio under `/audio/voice/` */
   phonicsKind?: "letter" | "chant" | "rule-chant" | "chunk";
   /** Target slug (e.g. "a".."z", chunk text, or rule chant) for `/audio/voice/<category>/<slug>.mp3` */
@@ -741,6 +743,12 @@ export function playSpeech(text: string, options: SpeakOptions = {}): boolean {
       options,
       myToken
     );
+  }
+
+  if (options.preferBrowserTts) {
+    const started = speakWithWebSpeech(cleanText, options, myToken);
+    if (!started) options.onError?.();
+    return started;
   }
 
   const basePath = resolvePreGeneratedBasePath(cleanText, options);

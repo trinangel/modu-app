@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useMemo, useCallback, useEffect, useRef } from "react";
+import { playChime } from "@/lib/soundChimes";
 import {
   Gamepad2,
   ChevronLeft,
@@ -49,6 +50,7 @@ import SpeedMatchBonus from "./SpeedMatchBonus";
 import MysteryCupsBonus, { CupOutcome } from "./MysteryCupsBonus";
 import MazeChaseGame from "./MazeChaseGame";
 import WordSnakeGame from "./WordSnakeGame";
+import SoundPopGame from "./SoundPopGame";
 import { getGradeUiCopy, tGrade } from "@/utils/gradeLanguage";
 import {
   ScoreRecord,
@@ -77,9 +79,10 @@ interface Props {
   initialCollectionId?: string | null;
   selectedPublisher?: PublisherId | "all";
   onOpenTextbookPicker?: () => void;
+  studentNickname?: string | null;
 }
 
-type GameMode = "pairs" | "quiz" | "maze" | "snake";
+type GameMode = "pairs" | "quiz" | "maze" | "snake" | "soundpop";
 type GameStage = "select" | "playing" | "summary";
 
 const CHEER_MESSAGES = [
@@ -144,6 +147,7 @@ export default function MatchingGameModule({
   initialCollectionId = null,
   selectedPublisher = "all",
   onOpenTextbookPicker,
+  studentNickname = null,
 }: Props) {
   const gradeWords = useMemo(
     () => vocabularyData.filter((w) => w.grade === grade),
@@ -238,6 +242,12 @@ export default function MatchingGameModule({
   const [feedbackTone, setFeedbackTone] = useState<
     "neutral" | "success" | "retry"
   >("neutral");
+
+  // Gentle chimes tied to answer feedback only (never idle)
+  useEffect(() => {
+    if (feedbackTone === "success") playChime("ding");
+    else if (feedbackTone === "retry") playChime("boop");
+  }, [feedbackTone, feedbackMsg]);
 
   // 4-Choice Quiz state
   const [quizIndex, setQuizIndex] = useState<number>(0);
@@ -484,6 +494,10 @@ export default function MatchingGameModule({
   const handleLaunchGame = useCallback(
     (mode: GameMode) => {
       setGameMode(mode);
+      if (mode === "soundpop") {
+        setStage("playing");
+        return;
+      }
       if (sourcePool.length < 2) {
         setIsDeckPickerOpen(true);
         return;
@@ -806,6 +820,15 @@ export default function MatchingGameModule({
           activeCard: "bg-lime-50/90 border-lime-500 ring-2 ring-lime-200",
           idleCard: "bg-slate-50/70 border-slate-200 hover:bg-lime-50/40 hover:border-lime-300",
         },
+        {
+          mode: "soundpop",
+          emoji: "🫧",
+          title: ui.gamePage.modes.soundpopTitle,
+          desc: ui.gamePage.modes.soundpopDesc,
+          iconBg: "bg-rose-500",
+          activeCard: "bg-rose-50/90 border-rose-500 ring-2 ring-rose-200",
+          idleCard: "bg-slate-50/70 border-slate-200 hover:bg-rose-50/40 hover:border-rose-300",
+        },
       ];
 
     return (
@@ -979,7 +1002,7 @@ export default function MatchingGameModule({
 
                 {lessonDecks.length > 0 && selectedPublisher !== "all" ? (
                   <div className="space-y-3">
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
                       {/* Full Textbook Deck */}
                       <button
                         type="button"
@@ -991,18 +1014,18 @@ export default function MatchingGameModule({
                             lesson: "all",
                           })
                         }
-                        className={`p-3 rounded-xl border-2 text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${selectedSource.type === "lesson" &&
+                        className={`p-3.5 rounded-2xl border-2 text-left transition-all flex items-center justify-between gap-2 cursor-pointer ${selectedSource.type === "lesson" &&
                           selectedSource.grade === grade &&
                           selectedSource.publisherId === selectedPublisher &&
                           selectedSource.lesson === "all"
-                          ? "bg-sky-50 border-sky-500 text-sky-950 font-black ring-2 ring-sky-200"
-                          : "bg-white border-slate-200 text-slate-700 hover:border-sky-300"
+                          ? "bg-sky-50 border-sky-500 text-sky-950 ring-2 ring-sky-200"
+                          : "bg-white border-slate-200 text-slate-800 hover:border-sky-300"
                           }`}
                       >
-                        <span className="truncate text-xs sm:text-sm font-bold">
+                        <span className="text-sm sm:text-base font-normal break-keep">
                           전체 단원
                         </span>
-                        <span className="text-[11px] font-black px-1.5 py-0.5 rounded-md bg-sky-100 text-sky-800 shrink-0">
+                        <span className="text-xs sm:text-[13px] font-bold px-2 py-0.5 rounded-lg bg-sky-100 text-sky-800 shrink-0">
                           {textbookAllWords.length}
                         </span>
                       </button>
@@ -1029,25 +1052,25 @@ export default function MatchingGameModule({
                                 lesson: deck.lesson,
                               })
                             }
-                            className={`p-3 rounded-xl border-2 text-left transition-all flex items-center justify-between gap-2 ${isSelected
-                              ? "bg-sky-50 border-sky-500 text-sky-950 font-black ring-2 ring-sky-200 cursor-pointer"
+                            className={`p-3.5 rounded-2xl border-2 text-left transition-all flex items-center justify-between gap-2.5 ${isSelected
+                              ? "bg-sky-50 border-sky-500 text-sky-950 ring-2 ring-sky-200 cursor-pointer"
                               : hasEnough
-                                ? "bg-white border-slate-200 text-slate-700 hover:border-sky-300 cursor-pointer"
+                                ? "bg-white border-slate-200 text-slate-800 hover:border-sky-300 cursor-pointer"
                                 : "bg-slate-50 border-dashed border-slate-200 text-slate-400 opacity-70 cursor-not-allowed"
                               }`}
                           >
-                            <div className="min-w-0">
-                              <div className="text-xs sm:text-sm font-bold truncate">
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="text-sm sm:text-base font-normal leading-snug">
                                 {deck.chipLabel}
                               </div>
-                              <div className="text-[10px] text-slate-400 truncate">
+                              <div className="text-xs sm:text-[13px] text-slate-600 truncate leading-snug">
                                 {deck.title}
                               </div>
                             </div>
                             <span
-                              className={`text-[11px] font-black px-1.5 py-0.5 rounded-md shrink-0 ${isSelected
+                              className={`text-xs sm:text-[13px] font-bold px-2 py-0.5 rounded-lg shrink-0 ${isSelected
                                 ? "bg-sky-500 text-white"
-                                : "bg-slate-100 text-slate-600"
+                                : "bg-slate-100 text-slate-700"
                                 }`}
                             >
                               {deck.words.length}
@@ -1206,7 +1229,7 @@ export default function MatchingGameModule({
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
             {gameCards.map((card) => {
               const bestScore = getBestScoreForMode(scoreRecords, card.mode);
               return (
@@ -1214,26 +1237,28 @@ export default function MatchingGameModule({
                   key={card.mode}
                   type="button"
                   onClick={() => handleLaunchGame(card.mode)}
-                  className={`p-5 rounded-2xl border-2 text-left transition-all hover:-translate-y-0.5 hover:shadow-md active:scale-98 flex items-center gap-3.5 cursor-pointer ${gameMode === card.mode ? card.activeCard : card.idleCard
+                  className={`p-5 rounded-2xl border-2 text-left transition-all hover:-translate-y-0.5 hover:shadow-md active:scale-98 flex flex-col justify-between gap-3.5 cursor-pointer ${gameMode === card.mode ? card.activeCard : card.idleCard
                     }`}
                 >
-                  <div
-                    className={`w-12 h-12 rounded-xl ${card.iconBg} text-white flex items-center justify-center text-2xl shrink-0`}
-                  >
-                    {card.emoji}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm sm:text-base font-normal text-slate-800 truncate">
-                        {card.title}
-                      </span>
-                      {bestScore > 0 && (
-                        <span className="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 border border-amber-300 text-[11px] whitespace-nowrap">
-                          🏆 {bestScore}점
-                        </span>
-                      )}
+                  <div className="flex items-start justify-between gap-2 w-full">
+                    <div
+                      className={`w-12 h-12 rounded-xl ${card.iconBg} text-white flex items-center justify-center text-2xl shrink-0`}
+                    >
+                      {card.emoji}
                     </div>
-                    <p className="text-xs text-slate-500 mt-0.5">{card.desc}</p>
+                    {bestScore > 0 && (
+                      <span className="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-900 border border-amber-300 text-xs whitespace-nowrap shrink-0">
+                        🏆 {bestScore}점
+                      </span>
+                    )}
+                  </div>
+                  <div className="space-y-1 min-w-0">
+                    <div className="text-base sm:text-[17px] font-normal text-slate-900 leading-snug break-keep">
+                      {card.title}
+                    </div>
+                    <p className="text-xs sm:text-sm text-slate-600 leading-relaxed break-keep">
+                      {card.desc}
+                    </p>
                   </div>
                 </button>
               );
@@ -1252,7 +1277,7 @@ export default function MatchingGameModule({
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="bg-white rounded-3xl border-2 border-amber-200 max-w-4xl w-full max-h-[85vh] overflow-y-auto p-6 sm:p-8 shadow-2xl space-y-5"
+              className="bg-white rounded-3xl border-2 border-amber-200 max-w-5xl w-full max-h-[85vh] overflow-y-auto p-6 sm:p-8 shadow-2xl space-y-5"
             >
               <div className="flex items-center justify-between gap-3 flex-wrap">
                 <h2
@@ -1305,13 +1330,14 @@ export default function MatchingGameModule({
                   )}
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
                   {(
                     [
                       { mode: "snake" as const, emoji: "🐛", label: "단어 뱀 게임 · Word Snake" },
                       { mode: "quiz" as const, emoji: "🎯", label: "4지선다 퀴즈 · Quiz Show" },
                       { mode: "maze" as const, emoji: "🐥", label: "미로 추격전 · Maze Chase" },
                       { mode: "pairs" as const, emoji: "🔗", label: "단어 짝맞추기 · Pair Match" },
+                      { mode: "soundpop" as const, emoji: "🫧", label: "사운드 팝 · Sound Pop" },
                     ]
                   ).map(({ mode, emoji, label }) => {
                     const topList = getTopScoresForMode(scoreRecords, mode, 3);
@@ -1604,6 +1630,18 @@ export default function MatchingGameModule({
             >
               {ui.gamePage.quickTabs.snake}
             </button>
+            <button
+              onClick={() => {
+                setGameMode("soundpop");
+                setStage("playing");
+              }}
+              className={`h-10 px-3.5 sm:px-4 rounded-xl text-sm sm:text-base lg:text-lg whitespace-nowrap cursor-pointer transition-all ${gameMode === "soundpop"
+                ? "bg-white text-rose-700 shadow-xs font-black"
+                : "text-slate-600 font-bold hover:text-slate-900"
+                }`}
+            >
+              {ui.gamePage.quickTabs.soundpop}
+            </button>
           </div>
 
           <button
@@ -1632,8 +1670,8 @@ export default function MatchingGameModule({
         </div>
       </div>
 
-      {/* Gentle Progress & Feedback Banner (hidden during Snake, Maze & Bonus Cup Game) */}
-      {gameMode !== "snake" && gameMode !== "maze" && !bonusActive && (
+      {/* Gentle Progress & Feedback Banner (hidden during Snake, Maze, Sound Pop & Bonus Cup Game) */}
+      {gameMode !== "snake" && gameMode !== "maze" && gameMode !== "soundpop" && !bonusActive && (
         <div className="bg-white px-5 sm:px-6 py-4 rounded-3xl border-2 border-amber-200/80 shadow-xs space-y-3">
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div
@@ -2110,6 +2148,19 @@ export default function MatchingGameModule({
             })}
           </div>
         </div>
+      ) : gameMode === "soundpop" ? (
+        /* MODE E: SOUND POP PHONICS GAME (+ STAR CATCHER BONUS) */
+        <SoundPopGame
+          key={`soundpop-${grade}-${selectedPublisher}`}
+          grade={grade}
+          selectedPublisher={selectedPublisher}
+          initialLessonNo={selectedSource.type === "lesson" ? selectedSource.lesson : "all"}
+          studentNickname={studentNickname}
+          soundEnabled={soundEnabled}
+          onToggleSound={updateSoundEnabled}
+          onOpenTextbookPicker={onOpenTextbookPicker}
+          onExit={() => setStage("select")}
+        />
       ) : gameMode === "snake" ? (
         /* MODE D: WORD SNAKE */
         <WordSnakeGame

@@ -178,7 +178,7 @@ export default function MysteryCupsBonus({ grade = 3, onDone }: Props) {
     return () => {
       document.removeEventListener("fullscreenchange", onFs);
       if (document.fullscreenElement) {
-        document.exitFullscreen?.().catch(() => {});
+        document.exitFullscreen?.().catch(() => { });
       }
     };
   }, []);
@@ -256,11 +256,10 @@ export default function MysteryCupsBonus({ grade = 3, onDone }: Props) {
   const prizeChip = (o: CupOutcome) => (
     <li
       key={o.id}
-      className={`flex items-center gap-2.5 rounded-xl border-2 px-3 py-2 text-left ${
-        o.kind === "good"
+      className={`flex items-center gap-2.5 rounded-xl border-2 px-3 py-2 text-left ${o.kind === "good"
           ? "bg-emerald-50/80 border-emerald-200"
           : "bg-rose-50/80 border-rose-200"
-      }`}
+        }`}
     >
       <span className="text-2xl leading-none shrink-0 w-9 h-9 rounded-lg bg-white/90 border border-black/5 flex items-center justify-center">
         {o.emoji}
@@ -308,11 +307,11 @@ export default function MysteryCupsBonus({ grade = 3, onDone }: Props) {
     return picked?.outcome.kind === "good"
       ? tGrade(grade, "🎉 행운의 선물 컵!", "🎉 Lucky Cup! · 행운의 컵!", "🎉 Lucky Cup!")
       : tGrade(
-          grade,
-          "😱 앗! 유령 컵을 골랐어요!",
-          "😱 Oh no, the ghost! · 앗, 유령 컵!",
-          "😱 Oh no! You picked the ghost!"
-        );
+        grade,
+        "😱 앗! 유령 컵을 골랐어요!",
+        "😱 Oh no, the ghost! · 앗, 유령 컵!",
+        "😱 Oh no! You picked the ghost!"
+      );
   };
 
   return (
@@ -325,11 +324,10 @@ export default function MysteryCupsBonus({ grade = 3, onDone }: Props) {
       }
     >
       <div
-        className={`bg-white rounded-3xl border-2 border-amber-200/90 shadow-[0_14px_36px_-14px_rgba(30,41,59,0.25)] text-center animate-bounce-in w-full ${
-          isFullscreen
+        className={`bg-white rounded-3xl border-2 border-amber-200/90 shadow-[0_14px_36px_-14px_rgba(30,41,59,0.25)] text-center animate-bounce-in w-full ${isFullscreen
             ? "max-w-6xl p-5 sm:p-8 space-y-4"
             : "p-4 sm:p-6 space-y-3"
-        }`}
+          }`}
       >
         {/* Top bar + Title row */}
         <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -343,9 +341,8 @@ export default function MysteryCupsBonus({ grade = 3, onDone }: Props) {
             )}
           </span>
           <h2
-            className={`text-slate-800 flex-1 text-center min-w-[200px] ${
-              isFullscreen ? "text-2xl sm:text-4xl" : "text-xl sm:text-2xl"
-            }`}
+            className={`text-slate-800 flex-1 text-center min-w-[200px] ${isFullscreen ? "text-2xl sm:text-4xl" : "text-xl sm:text-2xl"
+              }`}
           >
             {phase === "result" ? (
               <span
@@ -490,9 +487,8 @@ export default function MysteryCupsBonus({ grade = 3, onDone }: Props) {
                   >
                     {/* Prize under the cup */}
                     <div
-                      className={`absolute transition-all duration-300 ${
-                        lifted ? "opacity-100 scale-100" : "opacity-0 scale-50"
-                      } ${phase === "result" && isPicked ? "animate-bounce-in" : ""}`}
+                      className={`absolute transition-all duration-300 ${lifted ? "opacity-100 scale-100" : "opacity-0 scale-50"
+                        } ${phase === "result" && isPicked ? "animate-bounce-in" : ""}`}
                       style={{ bottom: "3%", fontSize: "13cqw", lineHeight: 1 }}
                     >
                       {phase === "result" ? cup.outcome.emoji : isBad ? "👻" : "🎁"}
@@ -504,11 +500,10 @@ export default function MysteryCupsBonus({ grade = 3, onDone }: Props) {
                       onClick={() => pickCup(cup.id)}
                       disabled={phase !== "pick"}
                       aria-label="컵"
-                      className={`relative z-10 flex items-center justify-center text-white select-none ${
-                        phase === "pick"
+                      className={`relative z-10 flex items-center justify-center text-white select-none ${phase === "pick"
                           ? "cursor-pointer hover:brightness-110 active:scale-95"
                           : "cursor-default"
-                      }`}
+                        }`}
                       style={{
                         width: "26cqw",
                         height: "28cqw",
@@ -536,16 +531,14 @@ export default function MysteryCupsBonus({ grade = 3, onDone }: Props) {
             {/* Result card */}
             {phase === "result" && picked && (
               <div
-                className={`rounded-2xl border-2 p-4 sm:p-5 space-y-2 animate-bounce-in ${
-                  picked.outcome.kind === "good"
+                className={`rounded-2xl border-2 p-4 sm:p-5 space-y-2 animate-bounce-in ${picked.outcome.kind === "good"
                     ? "bg-emerald-50 border-emerald-300"
                     : "bg-rose-50 border-rose-300"
-                }`}
+                  }`}
               >
                 <div
-                  className={`text-slate-800 ${
-                    isFullscreen ? "text-3xl sm:text-4xl" : "text-2xl sm:text-3xl"
-                  }`}
+                  className={`text-slate-800 ${isFullscreen ? "text-3xl sm:text-4xl" : "text-2xl sm:text-3xl"
+                    }`}
                 >
                   {picked.outcome.emoji}{" "}
                   {tGrade(

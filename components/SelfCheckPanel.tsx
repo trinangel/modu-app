@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
+import { playChime } from "@/lib/soundChimes";
 import {
   Volume2,
   Eye,
@@ -294,6 +295,7 @@ export default function SelfCheckPanel({
         outcome === "got_it" ? GOT_IT_MESSAGES : REVIEW_AGAIN_MESSAGES;
       const message = pool[(safeIndex + roundSeed) % pool.length];
       setFeedback({ type: outcome, message });
+      playChime(outcome === "got_it" ? "ding" : "boop");
 
       clearAdvanceTimer();
       advanceTimerRef.current = setTimeout(() => {
@@ -740,7 +742,7 @@ export default function SelfCheckPanel({
           >
             <Volume2
               size={24}
-              className={speakingWord ? "animate-bounce" : ""}
+              className={speakingWord ? "motion-safe:animate-bounce" : ""}
             />
           </button>
         </div>
@@ -1008,7 +1010,7 @@ export default function SelfCheckPanel({
                   >
                     <Volume2
                       size={20}
-                      className={speakingExample ? "animate-bounce" : ""}
+                      className={speakingExample ? "motion-safe:animate-bounce" : ""}
                     />
                   </button>
                 </div>

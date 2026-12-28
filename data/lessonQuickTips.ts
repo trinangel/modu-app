@@ -198,15 +198,16 @@ export const LESSON_QUICK_TIPS: LessonQuickTip[] = [
     titleKo: "시각 읽기",
     kind: "simple",
     lines: [
-      "콜론(:) 기준 왼쪽·오른쪽 숫자를 순서대로 읽고, 정각만 o'clock을 붙여요.",
+      "콜론(:) 기준 왼쪽·오른쪽 숫자를 순서대로 읽고, 정각(:00)만 o'clock을 붙여요.",
+      "분이 01~09일 때는 0을 'oh(오)'라고 읽어요! (oh one ~ oh nine)",
     ],
-    example: "4:20 → four twenty · 8:00 → eight o'clock",
+    example: "8:00 → eight o'clock · 8:05 → eight oh five · 3:09 → three oh nine",
     matches: {
-      "ybm-kim": [3],
-      donga: [7],
+      "ybm-kim": [7],
+      donga: [6],
       iscream: [8],
-      "ybm-choi": [5],
-      "cheonjae-kim": [6],
+      "ybm-choi": [3],
+      "cheonjae-kim": [5],
       mirae: [7],
       "cheonjae-lee": [6],
       "cheonjae-ham": [10],
@@ -388,8 +389,9 @@ export const LESSON_QUICK_TIPS: LessonQuickTip[] = [
     kind: "simple",
     lines: [
       "시각 앞에는 at을 붙이고, 숫자는 콜론(:) 기준 순서대로 읽어요.",
+      "분이 01~09일 때는 0을 'oh(오)'라고 읽어요! (oh one ~ oh nine)",
     ],
-    example: "at 7:30 · 4:20 → four twenty",
+    example: "at 7:30 · 8:05 → eight oh five · 3:09 → three oh nine",
     matches: {
       "cheonjae-ham": [10],
       "cheonjae-kim": [6],

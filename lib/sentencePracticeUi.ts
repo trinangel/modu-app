@@ -247,6 +247,220 @@ export function withJosa(korean: string, type: JosaType): string {
   return `${korean}${josa(korean, type)}`;
 }
 
+export interface KoreanTranslationParts {
+  before: string;
+  slot: string | null;
+  after: string;
+}
+
+const KOREAN_BOUNDARY_SUFFIXES = [
+  "이 ",
+  "가 ",
+  "을 ",
+  "를 ",
+  "은 ",
+  "는 ",
+  "이에요.",
+  "예요.",
+  "이야.",
+  "야.",
+  "지 마세요.",
+  "지 마세요",
+  "고 있어요.",
+  "고 있어요",
+  " 수 있어요.",
+  " 수 없어요.",
+  " 수 있나요?",
+  " 거예요.",
+  "어요.",
+  "아요.",
+  "해요.",
+  "요.",
+  "요?",
+  "나요?",
+  "인가요?",
+  ".",
+  "?",
+  "!",
+];
+
+function trimSlotWhitespace(
+  before: string,
+  slot: string,
+  after: string
+): KoreanTranslationParts {
+  const leadMatch = slot.match(/^(\s+)/);
+  const trailMatch = slot.match(/(\s+)$/);
+  const lead = leadMatch ? leadMatch[1] : "";
+  const trail = trailMatch ? trailMatch[1] : "";
+  const trimmed = slot.trim();
+  return {
+    before: before + lead,
+    slot: trimmed.length > 0 ? trimmed : null,
+    after: trail + after,
+  };
+}
+
+/**
+ * Splits a Korean translation line into fixed grammar frame (`before` / `after`,
+ * including attached Korean particles like 이/가, 을/를, 은/는, 이에요/예요) and
+ * the swappable word/phrase (`slot`, or `null` in the blank state).
+ */
+export function splitKoreanTranslation(
+  sub: SubPatternPractice,
+  activeOption: SentenceSlotOption | null
+): KoreanTranslationParts {
+  const rawEmpty = cleanKoreanDisplay(sub.emptyKorean || "");
+  const hasBlank = rawEmpty.includes("___");
+  const hasTilde = !hasBlank && rawEmpty.includes("~");
+  let emptyBefore = "";
+  let emptyAfter = "";
+  let hasEmptyAnchor = false;
+  if (hasBlank) {
+    const idx = rawEmpty.indexOf("___");
+    emptyBefore = rawEmpty.slice(0, idx);
+    emptyAfter = rawEmpty.slice(idx + 3);
+    hasEmptyAnchor = true;
+  } else if (hasTilde) {
+    const idx = rawEmpty.indexOf("~");
+    emptyBefore = rawEmpty.slice(0, idx);
+    emptyAfter = rawEmpty.slice(idx + 1);
+    hasEmptyAnchor = true;
+  }
+
+  // 1. Blank state: no chip selected yet
+  if (!activeOption) {
+    if (hasEmptyAnchor) {
+      return { before: emptyBefore, slot: null, after: emptyAfter };
+    }
+    return { before: rawEmpty, slot: null, after: "" };
+  }
+
+  const full = cleanKoreanDisplay(activeOption.fullKorean || "");
+  if (!full) {
+    return { before: emptyBefore, slot: null, after: emptyAfter };
+  }
+
+  // 2. Priority 1: Direct match of `activeOption.korean` (keeps attached particles in `after`)
+  const optKo = (activeOption.korean || "").trim();
+  const optKoNoParen = optKo.replace(/\([^)]*\)/g, "").trim();
+  const needles: string[] = [];
+  if (optKo) needles.push(optKo);
+  if (optKoNoParen && optKoNoParen !== optKo) needles.push(optKoNoParen);
+
+  for (const needle of needles) {
+    let idx = -1;
+    if (emptyBefore && full.startsWith(emptyBefore)) {
+      idx = full.indexOf(needle, emptyBefore.length);
+    }
+    if (idx < 0) idx = full.indexOf(needle);
+    if (idx >= 0) {
+      return trimSlotWhitespace(
+        full.slice(0, idx),
+        full.slice(idx, idx + needle.length),
+        full.slice(idx + needle.length)
+      );
+    }
+  }
+
+  // 3. Priority 2: Exact prefix + suffix match from `emptyKorean` anchors
+  if (hasEmptyAnchor && (emptyBefore.length > 0 || emptyAfter.length > 0)) {
+    const prefixOk = !emptyBefore || full.startsWith(emptyBefore);
+    const suffixOk = !emptyAfter || full.endsWith(emptyAfter);
+    if (prefixOk && suffixOk && emptyBefore.length + emptyAfter.length < full.length) {
+      const mid = full.slice(emptyBefore.length, full.length - emptyAfter.length);
+      if (mid.trim().length > 0) {
+        return trimSlotWhitespace(emptyBefore, mid, emptyAfter);
+      }
+    }
+  }
+
+  // 4. Priority 3: Longest common prefix & suffix across `sub.options` `fullKorean`
+  const list = Array.from(
+    new Set(
+      sub.options
+        .map((o) => cleanKoreanDisplay(o.fullKorean || ""))
+        .filter(Boolean)
+    )
+  );
+  if (list.length >= 2) {
+    let minLen = list[0].length;
+    for (const s of list) if (s.length < minLen) minLen = s.length;
+
+    let lcp = 0;
+    while (lcp < minLen && list.every((s) => s[lcp] === list[0][lcp])) {
+      lcp++;
+    }
+    // Snap LCP back to last space boundary (or emptyBefore.length) so words aren't clipped
+    if (hasEmptyAnchor && emptyBefore && full.startsWith(emptyBefore) && lcp >= emptyBefore.length) {
+      lcp = emptyBefore.length;
+    } else if (lcp > 0 && lcp < minLen && list[0][lcp - 1] !== " ") {
+      const lastSpace = list[0].slice(0, lcp).lastIndexOf(" ");
+      lcp = lastSpace >= 0 ? lastSpace + 1 : 0;
+    }
+
+    let maxTail = Infinity;
+    for (const s of list) maxTail = Math.min(maxTail, s.length - lcp);
+    let lcs = 0;
+    while (
+      lcs < maxTail &&
+      list.every(
+        (s) => s[s.length - 1 - lcs] === list[0][list[0].length - 1 - lcs]
+      )
+    ) {
+      lcs++;
+    }
+
+    // Snap LCS to a space boundary or a recognized Korean grammatical ending/particle
+    let snappedLcs = 0;
+    if (lcs > 0) {
+      const suffix = full.slice(full.length - lcs);
+      if (suffix.startsWith(" ")) {
+        snappedLcs = lcs;
+      } else {
+        for (const end of KOREAN_BOUNDARY_SUFFIXES) {
+          if (suffix === end || suffix.startsWith(end)) {
+            snappedLcs = lcs;
+            break;
+          }
+        }
+        if (snappedLcs === 0) {
+          const sp = suffix.indexOf(" ");
+          if (sp >= 0) {
+            snappedLcs = suffix.length - sp;
+          } else {
+            for (const end of KOREAN_BOUNDARY_SUFFIXES) {
+              const pos = suffix.indexOf(end);
+              if (pos >= 0 && suffix.length - pos > snappedLcs) {
+                snappedLcs = suffix.length - pos;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (
+      lcp + snappedLcs < full.length &&
+      (lcp > 0 || snappedLcs > 0)
+    ) {
+      const before = full.slice(0, lcp);
+      const after = snappedLcs > 0 ? full.slice(full.length - snappedLcs) : "";
+      const slot = full.slice(lcp, full.length - snappedLcs);
+      if (slot.trim().length > 0) {
+        return trimSlotWhitespace(before, slot, after);
+      }
+    }
+  }
+
+  // 5. Priority 4: Graceful fallback — keep trailing sentence punctuation in teal frame
+  const punctMatch = full.match(/^([\s\S]*?)([.?!]+)$/);
+  if (punctMatch && punctMatch[1].trim().length > 0) {
+    return trimSlotWhitespace("", punctMatch[1], punctMatch[2]);
+  }
+  return { before: "", slot: full, after: "" };
+}
+
 /**
  * Cleans raw bracket placeholders and fallback parenthesized particles
  * (used for display clarity on Grade 5–6 or generic fallback Korean lines).
@@ -474,6 +688,8 @@ const WORD_META_KO: Record<string, { korean: string; emoji: string }> = {
   carrot: { korean: "당근", emoji: "🥕" },
   lemon: { korean: "레몬", emoji: "🍋" },
   melon: { korean: "멜론", emoji: "🍈" },
+  oranges: { korean: "오렌지", emoji: "🍊" },
+  "an orange": { korean: "오렌지", emoji: "🍊" },
   fig: { korean: "무화과", emoji: "🫐" },
   doughnut: { korean: "도넛", emoji: "🍩" },
   cookie: { korean: "쿠키", emoji: "🍪" },
@@ -600,6 +816,20 @@ const WORD_META_KO: Record<string, { korean: string; emoji: string }> = {
   dinner: { korean: "저녁 식사", emoji: "🍽️" },
   class: { korean: "수업", emoji: "📚" },
   art: { korean: "미술", emoji: "🎨" },
+
+  // Months of the year
+  january: { korean: "1월", emoji: "❄️" },
+  february: { korean: "2월", emoji: "⛄" },
+  march: { korean: "3월", emoji: "🌱" },
+  april: { korean: "4월", emoji: "🌸" },
+  may: { korean: "5월", emoji: "🌿" },
+  june: { korean: "6월", emoji: "☀️" },
+  july: { korean: "7월", emoji: "🍉" },
+  august: { korean: "8월", emoji: "🏖️" },
+  september: { korean: "9월", emoji: "🍁" },
+  october: { korean: "10월", emoji: "🎃" },
+  november: { korean: "11월", emoji: "🍂" },
+  december: { korean: "12월", emoji: "🎄" },
 
   // Days of the week & class subjects
   monday: { korean: "월요일", emoji: "📅" },
@@ -910,11 +1140,12 @@ function fromG4Kind(
 function optionsFromWords(
   words: string[],
   vocabLookup: VocabMetaLookup,
-  buildFullKorean: (korean: string, english: string, base: string) => string
+  buildFullKorean: (korean: string, english: string, base: string) => string,
+  max = 6
 ): SentenceSlotOption[] {
   return dedupeAndCap(
     words.map((w) => makeOption(w, w, vocabLookup, buildFullKorean)),
-    6
+    max
   );
 }
 
@@ -1953,7 +2184,7 @@ function buildGrade4SubPatternsForLesson(
       const prepOpts = fromG4Kind(
         lesson,
         "place-prep",
-        [pair("in"), pair("on"), pair("under"), pair("over")],
+        [pair("in"), pair("on"), pair("under")],
         vocabLookup,
         (ko) => `책상 ${ko}에 있어요.`
       );
@@ -2060,9 +2291,18 @@ function buildGrade4SubPatternsForLesson(
       const dayOpts = fromG4Kind(
         lesson,
         "day",
-        [pair("Monday"), pair("Wednesday"), pair("Friday"), pair("Sunday")],
+        [
+          pair("Monday"),
+          pair("Tuesday"),
+          pair("Wednesday"),
+          pair("Thursday"),
+          pair("Friday"),
+          pair("Saturday"),
+          pair("Sunday"),
+        ],
         vocabLookup,
-        (ko) => `오늘은 ${ko}이에요.`
+        (ko) => `오늘은 ${ko}이에요.`,
+        7
       );
       const classWords = pickFromKeyWords(
         kws,
@@ -2595,6 +2835,32 @@ function buildGrade6SubPatternsForLesson(
             ["March 14th", "April 22nd", "May 7th", "May 22nd", "October 30th", "November 12th"],
             vocabLookup,
             (ko) => `${ko}이에요.`
+          ),
+        },
+        {
+          id: "g6-month-in",
+          shortLabelEn: "My birthday is in ___.",
+          shortLabelKo: "태어난 달 말하기",
+          templateEn: "My birthday is in {slot}.",
+          emptyKorean: "내 생일은 ___에 있어요.",
+          options: optionsFromWords(
+            [
+              "January",
+              "February",
+              "March",
+              "April",
+              "May",
+              "June",
+              "July",
+              "August",
+              "September",
+              "October",
+              "November",
+              "December",
+            ],
+            vocabLookup,
+            (ko) => `내 생일은 ${ko}에 있어요.`,
+            12
           ),
         },
       ];
@@ -3308,6 +3574,11 @@ function buildGrade5SubPatternsForLesson(
       const timeOpts = ["6:00", "7:00", "7:30", "8:00", "2:30"].map((t) =>
         makeG5Option(t, vocabLookup, (ko) => `저는 ${ko}에 일어나요.`)
       );
+      const clockOpts = optionsFromWords(
+        ["eight twenty", "10 o'clock", "seven thirty", "ten thirty"],
+        vocabLookup,
+        (ko) => `${ko}이에요.`
+      );
       return [
         {
           id: "g5-what-time-do",
@@ -3324,6 +3595,14 @@ function buildGrade5SubPatternsForLesson(
           templateEn: "I get up at {slot}.",
           emptyKorean: "저는 ___에 일어나요.",
           options: timeOpts,
+        },
+        {
+          id: "its-clock",
+          shortLabelEn: "What time is it? — It's ___.",
+          shortLabelKo: "시각 말하기",
+          templateEn: "It's {slot}.",
+          emptyKorean: "지금은 ___이에요.",
+          options: clockOpts,
         },
       ];
     }

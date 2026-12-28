@@ -156,7 +156,7 @@ export const GRADE4_TEXTBOOK_LESSONS: Grade4TextbookLesson[] = [
   g4("mirae", 5, "Let's Play Soccer", "suggestions", "Suggestions (Let's + base verb) & I can't + reason (I'm + adj)", "함께 하자고 제안하기 (Let's + 동사원형) & 거절 이유 말하기", ["Let's play soccer. - Sure. / Sorry, I can't.", "Sorry, I can't. I'm busy."], "badminton, baseball, basketball, soccer, busy, sick", "o /ɑː/"),
   g4("mirae", 6, "I'm Cooking", "present-continuous", "Present continuous (be + verb-ing) for I'm vs. She's/He's", "현재진행형 (be + 동사-ing)으로 나와 다른 사람 행동 말하기", ["What are you doing? - I'm cooking.", "What is she doing? - She's reading a book."], "clean, cook, draw, listen, make, read", "a /eɪ/"),
   g4("mirae", 7, "What Time Is It?", "time-days", "Telling clock time (What time is it? It's ... o'clock) & It's time for + noun", "정각 시각 말하기 (It's ... o'clock) & It's time for + 명사", ["What time is it? - It's 10 o'clock.", "It's time for lunch."], "time, breakfast, school, lunch, dinner, bed", "i /aɪ/"),
-  g4("mirae", 8, "How Much Is It ?", "prices", "Asking price (How much is it? It's ... won) & want + this + noun", "물건 가격 묻기 (How much is it?) & want this + 물건", ["How much is it? - It's 500 won.", "I want this watch."], "boat, car, doll, glove, umbrella, watch", "ch /tʃ/"),
+  g4("mirae", 8, "How Much Is It?", "prices", "Asking price (How much is it? It's ... won) & want + this + noun", "물건 가격 묻기 (How much is it?) & want this + 물건", ["How much is it? - It's 500 won.", "I want this watch."], "boat, car, doll, glove, umbrella, watch", "ch /tʃ/"),
   g4("mirae", 9, "It's Under the Desk", "locations", "Where is my...? + prepositions (under, on, in) & I don't know.", "위치 묻고 답하기 (Where is my~?) & 전치사 under/on/in", ["Where is my bag? - It's under the desk.", "I don't know."], "in, basket, on, desk, under, table", "br /br/"),
   g4("mirae", 10, "Is This Your Shoe?", "possessives", "Yes/no questions with demonstratives & possessives (Is this your...?) & My + noun + is + adj", "물건 주인 확인 (Is this your~?) & My + 명사 + is + 형용사", ["Is this your shoe? - Yes, it is. / No, it isn't.", "My scarf is long."], "cap, coat, dress, scarf, shirt, shoe, skirt, long, short", "sh /ʃ/"),
   g4("mirae", 11, "It's Friday", "time-days", "Asking & stating days of the week (What day is it today? It's...) & I have + noun/activity", "요일 묻고 답하기 & 요일별 수업·일정 말하기 (I have~)", ["What day is it today? - It's Friday.", "I have cooking class."], "Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday", "cl /kl/"),
@@ -540,6 +540,7 @@ export function getGrade4LessonSlotWords(
       break;
     case "time-of-day":
       for (const t of G4_TIME_OF_DAY) if (kws.includes(t)) add(t, t);
+      for (const t of ["morning", "afternoon", "evening"]) add(t, t);
       break;
     case "name":
       for (const n of getGrade4LessonNames(l)) add(n, n);
@@ -555,6 +556,7 @@ export function getGrade4LessonSlotWords(
       break;
     case "feeling":
       for (const w of kws) if (G4_FEELINGS.has(w)) add(w, w);
+      for (const w of ["happy", "sad", "angry", "hungry", "tired"]) add(w, w);
       break;
     case "sport":
       for (const w of kws) if (G4_SPORTS.has(w)) add(w, w);
@@ -569,7 +571,8 @@ export function getGrade4LessonSlotWords(
       for (const w of kws) if (G4_WHERE_ITEMS.has(w)) add(w, w);
       break;
     case "place-prep":
-      for (const w of kws) if (G4_PLACE_PREPS.has(w)) add(w, w);
+      for (const p of ["in", "on", "under"]) add(p, p);
+      if (kws.includes("over")) add("over", "over");
       break;
     case "owner-item":
       for (const w of kws) if (G4_OWNER_ITEMS.has(w)) add(w, w);
@@ -578,8 +581,8 @@ export function getGrade4LessonSlotWords(
       for (const w of kws) if (G4_TIME_FOR.has(w)) add(w, w);
       break;
     case "day":
-      for (const d of G4_DAYS) if (kws.includes(d)) add(d, d);
-      break;
+      for (const d of G4_DAYS) add(d, d);
+      return out;
     case "activity-ing":
       for (const w of kws) {
         const ing = G4_ING_MAP[w];

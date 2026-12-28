@@ -1,10 +1,13 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { useListenFirst } from "@/lib/listenFirst";
+import { playChime } from "@/lib/soundChimes";
 import { Star, Volume2, RotateCw, Check, Plus, X } from "lucide-react";
-import { VocabWord, ALL_PUBLISHER_MAP } from "@/lib/data";
+import { VocabWord } from "@/lib/data";
 import { VoiceGender, WordCollection } from "@/lib/types";
 import { speakText } from "@/lib/tts";
+import { EmojiOrFlag } from "@/components/FlagIcon";
 
 interface Props {
   word: VocabWord;
@@ -17,6 +20,11 @@ interface Props {
   collections?: WordCollection[];
   onToggleWordInCollection?: (collectionId: string, wordId: string) => void;
   onCreateCollectionWithWord?: (name: string, emoji: string, wordId: string) => void;
+  // Optional micro-session callbacks (AnimalBuddy listening/happy sync)
+  onAudioStateChange?: (playing: boolean) => void;
+  onFlipChange?: (flipped: boolean) => void;
+  // Larger inner illustration & English word typography for focus (`세트 학습`) view
+  focusDisplay?: boolean;
 }
 
 export default function VocabCard({
@@ -29,6 +37,9 @@ export default function VocabCard({
   collections,
   onToggleWordInCollection,
   onCreateCollectionWithWord,
+  onAudioStateChange,
+  onFlipChange,
+  focusDisplay = false,
 }: Props) {
   const [isFlipped, setIsFlipped] = useState<boolean>(forceFlipped);
   const [speaking, setSpeaking] = useState<boolean>(false);
@@ -38,6 +49,12 @@ export default function VocabCard({
   const [imgError, setImgError] = useState<boolean>(false);
   const [showCollectionPicker, setShowCollectionPicker] = useState<boolean>(false);
   const [newColName, setNewColName] = useState<string>("");
+  const [listenFirst] = useListenFirst();
+  const [textRevealed, setTextRevealed] = useState<boolean>(false);
+  const isTextMasked = listenFirst && !textRevealed;
+  useEffect(() => {
+    setTextRevealed(false);
+  }, [listenFirst, word.id]);
 
   // Sync when parent deck triggers global flip
   useEffect(() => {
@@ -49,6 +66,17 @@ export default function VocabCard({
     setImgError(false);
     setShowCollectionPicker(false);
   }, [word.id, word.iconKey]);
+
+  // Notify parent when card word/example audio starts or stops
+  useEffect(() => {
+    if (!onAudioStateChange) return;
+    onAudioStateChange(speaking || speakingExample);
+  }, [speaking, speakingExample, onAudioStateChange]);
+
+  useEffect(() => {
+    if (!onAudioStateChange) return;
+    return () => onAudioStateChange(false);
+  }, [onAudioStateChange]);
 
   const targetWord = word.word || word.english;
   const targetMeaning = word.meaning || word.korean;
@@ -66,24 +94,18 @@ export default function VocabCard({
     : [];
 
   const isSupportWord = word.sourceType === "support";
-  const textbookTags = word.textbookTags ?? [];
-  const firstTag = textbookTags[0] ?? null;
-  const firstTagPub = firstTag ? ALL_PUBLISHER_MAP[firstTag.publisherId] : null;
-  const formatTagLabel = (tag: { publisherId: string; lesson: number; lessonLabel?: string }) =>
-    tag.lessonLabel ?? `L${tag.lesson}`;
-  const textbookTagTitle = textbookTags
-    .map(
-      (t) =>
-        `${ALL_PUBLISHER_MAP[t.publisherId]?.shortKo ?? t.publisherId} ${formatTagLabel(t)}`
-    )
-    .join(", ");
 
-  const frontWordSizeClass =
-    targetWord.length > 13
-      ? "text-xl sm:text-2xl leading-tight break-words"
+  const frontWordSizeClass = focusDisplay
+    ? targetWord.length > 13
+      ? "text-3xl sm:text-4xl leading-tight break-words"
       : targetWord.length > 9
-      ? "text-2xl sm:text-3xl leading-tight break-words"
-      : "text-3xl sm:text-4xl";
+      ? "text-4xl sm:text-5xl leading-tight break-words"
+      : "text-5xl leading-none"
+    : targetWord.length > 13
+    ? "text-xl sm:text-2xl leading-tight break-words"
+    : targetWord.length > 9
+    ? "text-2xl sm:text-3xl leading-tight break-words"
+    : "text-3xl sm:text-4xl";
 
   const backMeaningSizeClass =
     targetMeaning.length > 10
@@ -162,14 +184,17 @@ export default function VocabCard({
       style={{ height: cardHeight, width: "100%", position: "relative" }}
       onClick={() => {
         if (!showCollectionPicker) {
-          setIsFlipped((prev) => !prev);
+          playChime("pop");
+          const next = !isFlipped;
+          setIsFlipped(next);
+          onFlipChange?.(next);
         }
       }}
       title="카드를 클릭하여 3D로 뒤집기"
     >
       <div className="flip-card-inner">
         {/* Front Face: English Target Word + Emoji/SVG Badge + TTS Audio */}
-        <div className="flip-card-front bg-white border-2 border-amber-100/90 hover:border-amber-300/90 shadow-sm hover:shadow-xl hover:-translate-y-0.5 transition-all rounded-3xl p-6 flex flex-col justify-between relative overflow-hidden">
+        <div className={`flip-card-front bg-white border-2 ${speaking ? "border-blue-300 ring-4 ring-blue-100 motion-safe:animate-pulse" : "border-amber-100/90"} hover:border-amber-300/90 shadow-sm hover:shadow-xl hover:-translate-y-0.5 transition-all rounded-3xl ${focusDisplay ? "px-5 py-3.5" : "p-6"} flex flex-col justify-between relative overflow-hidden`}>
           {/* Top row: Support / Collection indicator badge (left) + flip indicator (right) */}
           <div className="flex items-center justify-between w-full gap-2">
             {isSupportWord ? (
@@ -206,30 +231,58 @@ export default function VocabCard({
           </div>
 
           {/* Center: Image/Emoji Badge + Larger English Word */}
-          <div className="flex flex-col items-center text-center my-auto space-y-3.5">
+          <div className={`flex flex-col items-center text-center my-auto ${focusDisplay ? "space-y-2" : "space-y-3.5"}`}>
             <div
-              className="w-24 h-24 rounded-2xl bg-gradient-to-tr from-amber-50 via-orange-50/60 to-sky-50/40 border border-amber-100 flex items-center justify-center p-3 drop-shadow-xs group-hover:scale-110 transition-transform overflow-hidden"
-              style={{ width: "6rem", height: "6rem", minWidth: "6rem", minHeight: "6rem", maxWidth: "6rem", maxHeight: "6rem" }}
+              className={`rounded-2xl bg-gradient-to-tr from-amber-50 via-orange-50/60 to-sky-50/40 border border-amber-100 flex items-center justify-center ${focusDisplay ? "w-44 h-44 p-2" : "w-24 h-24 p-3"} drop-shadow-xs group-hover:scale-110 transition-transform overflow-hidden`}
+              style={
+                focusDisplay
+                  ? undefined
+                  : { width: "6rem", height: "6rem", minWidth: "6rem", minHeight: "6rem", maxWidth: "6rem", maxHeight: "6rem" }
+              }
             >
               {iconSrc && !imgError ? (
                 <img
                   src={iconSrc}
                   alt={targetWord}
                   className="w-full h-full object-contain pointer-events-none select-none"
-                  style={{ width: "100%", height: "100%", maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }}
+                  style={
+                    focusDisplay
+                      ? undefined
+                      : { width: "100%", height: "100%", maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }
+                  }
                   onError={() => setImgError(true)}
                   loading="lazy"
                 />
               ) : (
-                <span className="text-6xl select-none leading-none">{word.emoji}</span>
+                <EmojiOrFlag
+                  value={word.emoji}
+                  className={`${focusDisplay ? "text-8xl" : "text-6xl"} select-none leading-none`}
+                  flagClassName={`${focusDisplay ? "w-28 h-20" : "w-16 h-11"} rounded-md shadow-xs ring-1 ring-black/10`}
+                />
               )}
             </div>
 
-            <div
-              className={`${frontWordSizeClass} font-bold text-slate-800 tracking-wide font-english px-1`}
-              style={{ fontFamily: "'Fredoka', sans-serif" }}
-            >
-              {targetWord}
+            <div className="relative">
+              <div
+                className={`${frontWordSizeClass} ${focusDisplay ? "font-extrabold" : "font-bold"} text-slate-800 tracking-wide font-english px-1 transition-[filter] ${
+                  isTextMasked ? "blur-md select-none" : ""
+                }`}
+                style={{ fontFamily: "'Fredoka', sans-serif" }}
+              >
+                {targetWord}
+              </div>
+              {isTextMasked && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setTextRevealed(true);
+                  }}
+                  className="absolute inset-0 flex items-center justify-center text-sm font-bold text-slate-700 cursor-pointer"
+                >
+                  듣고 맞춰보세요
+                </button>
+              )}
             </div>
 
             {word.supportHint && (
@@ -257,7 +310,7 @@ export default function VocabCard({
                 }`}
                 title="원어민 발음 듣기"
               >
-                <Volume2 size={20} className={speaking ? "animate-bounce" : ""} />
+                <Volume2 size={20} className={speaking ? "motion-safe:animate-bounce" : ""} />
               </button>
 
               {/* Star Button — opens Collection Chooser / New Collection Creator */}
@@ -363,26 +416,8 @@ export default function VocabCard({
 
         {/* Back Face: Korean Definition (뜻) + Example Sentence Toggle + Korean Translation */}
         <div className="flip-card-back bg-gradient-to-br from-indigo-600 via-indigo-700 to-violet-800 text-white shadow-xl rounded-3xl p-6 flex flex-col justify-between relative overflow-hidden">
-          {/* Top row: Support / textbook tag badge (if present) + flip indicator */}
-          <div className="flex items-center justify-between w-full gap-2 text-xs text-white/80">
-            {isSupportWord ? (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-teal-400/30 border border-teal-200/40 text-[11px] font-bold text-teal-50 shrink-0">
-                <span>문장 필수 · {word.grade}학년</span>
-              </span>
-            ) : firstTag && firstTagPub ? (
-              <span
-                title={`수록 교과서: ${textbookTagTitle}`}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white/15 border border-white/20 text-[11px] font-semibold text-white/95 truncate max-w-[175px]"
-              >
-                <span>📘</span>
-                <span className="truncate">
-                  {firstTagPub.shortKo} {formatTagLabel(firstTag)}
-                  {textbookTags.length > 1 ? ` 외 ${textbookTags.length - 1}` : ""}
-                </span>
-              </span>
-            ) : (
-              <span />
-            )}
+          {/* Top row: flip indicator only */}
+          <div className="flex items-center justify-end w-full text-xs text-white/80">
             <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs sm:text-sm font-bold bg-white/15 hover:bg-white/25 px-3 py-1.5 rounded-xl transition-colors cursor-pointer shrink-0">
               <RotateCw size={13} />
               <span>뒤집기</span>
@@ -390,16 +425,16 @@ export default function VocabCard({
           </div>
 
           {/* Center: word + meaning (no picture on the back) + optional example */}
-          <div className="flex-1 min-h-0 flex flex-col items-center justify-center text-center w-full gap-2.5 py-1">
-            <div>
+          <div className="flex-1 min-h-0 flex flex-col items-center justify-center text-center w-full gap-3 py-1">
+            <div className="space-y-1">
               <div
-                className="text-lg sm:text-xl text-yellow-200 font-semibold tracking-wide font-english"
+                className="text-lg sm:text-xl text-yellow-100 font-semibold tracking-wide font-english"
                 style={{ fontFamily: "'Fredoka', sans-serif" }}
               >
                 {targetWord}
               </div>
               <div
-                className={`font-bold text-yellow-300 tracking-tight leading-snug break-keep mt-1 font-korean ${backMeaningSizeClass}`}
+                className={`font-bold text-yellow-300 tracking-tight leading-snug break-keep font-korean ${backMeaningSizeClass}`}
                 style={{ fontFamily: "'Poor Story', sans-serif" }}
               >
                 {targetMeaning}
@@ -413,7 +448,7 @@ export default function VocabCard({
                   e.stopPropagation();
                   setShowExample((prev) => !prev);
                 }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-semibold bg-white/20 hover:bg-white/30 text-white border border-white/25 backdrop-blur-xs transition-colors cursor-pointer shadow-xs whitespace-nowrap font-ui"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-normal bg-white/22 hover:bg-white/32 text-white border border-white/30 backdrop-blur-xs transition-colors cursor-pointer shadow-xs whitespace-nowrap font-ui"
                 title={showExample ? "예문 숨기기" : "예문 보기"}
               >
                 <span>{showExample ? "📖 예문 숨기기" : "📖 예문 보기"}</span>
@@ -421,16 +456,16 @@ export default function VocabCard({
             )}
 
             {showExample && word.exampleSentence && (
-              <div className="w-full bg-white/15 backdrop-blur-sm rounded-2xl px-4 py-3 text-left border border-white/20 flex items-center justify-between gap-2.5 animate-fadeIn">
+              <div className="w-full bg-slate-950/25 backdrop-blur-sm rounded-2xl px-4 py-3 text-left border border-white/25 flex items-center justify-between gap-2.5 animate-fadeIn">
                 <div className="min-w-0 space-y-1">
                   <p
-                    className="text-white text-sm sm:text-base font-semibold leading-snug font-english break-words"
+                    className="text-white text-sm sm:text-[15px] font-semibold leading-snug font-english break-words"
                     style={{ fontFamily: "'Fredoka', sans-serif" }}
                   >
                     &ldquo;{word.exampleSentence}&rdquo;
                   </p>
                   <p
-                    className="text-white/95 text-sm sm:text-base leading-snug break-keep font-korean"
+                    className="text-indigo-50 text-xs sm:text-sm leading-relaxed break-keep font-korean"
                     style={{ fontFamily: "'Poor Story', sans-serif" }}
                   >
                     {word.exampleKorean}
@@ -442,14 +477,14 @@ export default function VocabCard({
                   className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-all cursor-pointer ${
                     speakingExample
                       ? "bg-white text-blue-600 shadow-md ring-2 ring-white/40 scale-105"
-                      : "bg-white/20 text-white hover:bg-white hover:text-indigo-700"
+                      : "bg-white/25 text-white hover:bg-white hover:text-indigo-700"
                   }`}
                   title="예문 듣기"
                   aria-label="예문 듣기"
                 >
                   <Volume2
                     size={17}
-                    className={speakingExample ? "animate-bounce" : ""}
+                    className={speakingExample ? "motion-safe:animate-bounce" : ""}
                   />
                 </button>
               </div>
@@ -457,8 +492,8 @@ export default function VocabCard({
           </div>
 
           {/* Bottom Action Bar */}
-          <div className="flex items-center justify-between w-full pt-2.5 border-t border-white/20">
-            <span className="text-sm sm:text-base text-white/85 font-semibold truncate max-w-[175px] font-ui">
+          <div className="flex items-center justify-between w-full pt-2.5 border-t border-white/25">
+            <span className="text-sm sm:text-[15px] text-white/95 font-normal truncate max-w-[180px] font-ui">
               {targetCategory}
             </span>
 
@@ -473,7 +508,7 @@ export default function VocabCard({
                 }`}
                 title="발음 다시 듣기"
               >
-                <Volume2 size={20} className={speaking ? "animate-bounce" : ""} />
+                <Volume2 size={20} className={speaking ? "motion-safe:animate-bounce" : ""} />
               </button>
 
               <button
